@@ -1,0 +1,6 @@
+item_id,part_number,description,qty,unit,installation_notes
+VFD-1,X200-150,15kW 3-phase AC Drive,2,pcs,Conveyor drive; cabinet ambient 45C; motor cable 65m; no output choke
+VFD-2,X200-075,7.5kW 3-phase AC Drive,3,pcs,Pump drive; cabinet ambient 45C; motor cable 40m; no output choke
+CB-1,MCCB-32A,3-pole Molded Case Circuit Breaker 32A,2,pcs,Main feeder protection for VFD-1 (X200-150)
+CBL-1,Cu-4x10mm2,Copper PVC power cable 4x10mm2,130,m,Feeder for VFD-1; ambient 40C; 3 circuits grouped on tray
+FAN-1,COOL-1500W,Enclosure air conditioner 1500W,1,pcs,Cooling for Line 3 cabinet (PLC and 24V PSU losses = 350W)
