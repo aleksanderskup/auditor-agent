@@ -1,14 +1,17 @@
 """Validation module for Industrial Spec & BOM Auditor.
 
-Provides Pydantic response models and deterministic gate validation rules
-to ensure calculations use python_calculator, superseded revisions are checked,
-and page citations are present.
+Provides Pydantic response models and deterministic, dataset-agnostic gate validation rules
+to ensure calculations use python_calculator, superseded revisions are checked dynamically,
+audit tasks contain numerical values, and page citations match actual files on disk.
 """
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
+import warnings
 
 try:
     from pydantic import BaseModel, Field
@@ -54,49 +57,142 @@ class AuditResponse(BaseModel):
     reasoning: str = ""
 
 
-def _tool_accessed_file(tool_call: Dict[str, Any], keywords: List[str]) -> bool:
-    """Helper to detect if a tool call inspected a document matching keywords."""
-    args = tool_call.get("args") or tool_call.get("arguments") or {}
-    if isinstance(args, dict):
-        for val in args.values():
-            if isinstance(val, str):
-                val_lower = val.lower()
-                if any(kw.lower() in val_lower for kw in keywords):
-                    return True
-    elif isinstance(args, str):
-        args_lower = args.lower()
-        if any(kw.lower() in args_lower for kw in keywords):
-            return True
+SUPERSEDING_PATTERN = re.compile(
+    r"\b(errata|rev\s*2|rev\s*[2-9]|revision\s*[2-9]|ecn|supersedes|superseding|amendment)\b",
+    re.IGNORECASE,
+)
+
+STOP_TOKENS: Set[str] = {
+    "01", "02", "03", "04", "05", "06", "07", "08", "09", "10",
+    "pdf", "csv", "txt", "rev1", "rev2", "rev", "r1", "r2",
+    "datasheet", "errata", "ecn", "doc", "standard", "specification",
+    "amendment", "version", "v1", "v2", "the", "and", "for",
+}
+
+
+def _extract_file_preview_lines(filepath: Path, max_lines: int = 3) -> List[str]:
+    """Extracts first few non-empty text lines from a PDF or text file."""
+    if not filepath.is_file():
+        return []
+
+    if filepath.name.lower().endswith(".pdf"):
+        try:
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", category=FutureWarning)
+                import fitz
+            with fitz.open(filepath) as doc:
+                lines: List[str] = []
+                for page in doc:
+                    text = page.get_text()
+                    for line in text.splitlines():
+                        cleaned = line.strip()
+                        if cleaned:
+                            lines.append(cleaned)
+                            if len(lines) >= max_lines:
+                                return lines
+                return lines
+        except Exception:
+            return []
+    else:
+        try:
+            lines = []
+            with filepath.open("r", encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    cleaned = line.strip()
+                    if cleaned:
+                        lines.append(cleaned)
+                        if len(lines) >= max_lines:
+                            return lines
+            return lines
+        except Exception:
+            return []
+
+
+def _is_superseding_file(filepath: Path) -> bool:
+    """Dynamically checks if a file is a superseding document from its name and header lines."""
+    preview_lines = _extract_file_preview_lines(filepath, max_lines=3)
+    content_to_scan = f"{filepath.name} {' '.join(preview_lines)}"
+    return bool(SUPERSEDING_PATTERN.search(content_to_scan))
+
+
+def _extract_meaningful_tokens(name: str) -> Set[str]:
+    """Tokenizes a filename or title into significant semantic identifiers."""
+    raw_tokens = re.split(r"[_.\-\s]+", name.lower())
+    return {t for t in raw_tokens if t and t not in STOP_TOKENS and len(t) > 1}
+
+
+def _are_documents_associated(base_name: str, superseding_name: str) -> bool:
+    """Determines dynamically if a superseding document is associated with a base document."""
+    tokens_base = _extract_meaningful_tokens(base_name)
+    tokens_super = _extract_meaningful_tokens(superseding_name)
+    overlap = tokens_base.intersection(tokens_super)
+    return len(overlap) >= 1 and any(len(t) >= 3 for t in overlap)
+
+
+def _file_was_inspected(called_tools: List[Dict[str, Any]], filename: str) -> bool:
+    """Checks if a specific file was targeted or accessed in any tool call."""
+    fn_lower = filename.lower()
+    fn_stem = Path(filename).stem.lower()
+
+    for call in called_tools:
+        args = call.get("args") or call.get("arguments") or {}
+        if isinstance(args, dict):
+            for val in args.values():
+                if isinstance(val, str):
+                    val_lower = val.lower()
+                    if fn_lower in val_lower or fn_stem in val_lower:
+                        return True
+        elif isinstance(args, str):
+            args_lower = args.lower()
+            if fn_lower in args_lower or fn_stem in args_lower:
+                return True
     return False
+
+
+def _resolve_docs_path(docs_dir: str) -> Path:
+    """Resolves the documents directory path reliably."""
+    direct_path = Path(docs_dir)
+    if direct_path.is_dir():
+        return direct_path
+
+    repo_path = Path(__file__).resolve().parent.parent / docs_dir
+    if repo_path.is_dir():
+        return repo_path
+
+    return direct_path
 
 
 def validate_audit(
     response: AuditResponse,
     question: str,
     called_tools: List[Dict[str, Any]],
+    docs_dir: str = "data/docs",
 ) -> Tuple[bool, str]:
-    """Validates the audit response against engineering rules.
+    """Validates an audit response dynamically without hardcoded document names.
 
     The validation gate rejects the response (returns False and an actionable error
     message for model self-correction) if:
-    1. The question contains numeric values, but called_tools contains no calls
-       to 'python_calculator' (Zero Mental Math rule).
-    2. Rev 1 ('01_VFD_Series_X200_Datasheet_Rev1.pdf') was accessed in called_tools,
-       but superseding file '02_VFD_Series_X200_Errata_Rev2.pdf' was NOT checked
-       (Revision Awareness rule).
-    3. 'compliant' is not None (an audit task), but 'value' is None (Audit verification rule).
-    4. 'source_doc' is missing or empty, or 'page_number' < 1 (Citations rule).
+    1. Zero Mental Math: The question contains numeric parameters, but called_tools contains
+       no calls to 'python_calculator'.
+    2. Dynamic Revision Awareness: The agent opened a base document, but a dynamically
+       discovered superseding revision/errata file in docs_dir was not inspected.
+    3. Audit Verification Completeness: The question is an audit verification ('compliant' is not None),
+       but 'value' is None. Both are required for technical audit verification.
+    4. Code-Gated Citations: 'source_doc' does not physically exist on disk in docs_dir,
+       or 'page_number' < 1. Available files in docs_dir are dynamically listed on failure.
 
     Args:
         response: Parsed AuditResponse from the model.
         question: Original audit question posed to the agent.
         called_tools: List of logged tool call dictionaries during agent execution.
+        docs_dir: Directory path containing the target engineering documents.
 
     Returns:
         Tuple of (is_valid: bool, error_message: str). If valid, error_message is empty.
     """
+    docs_path = _resolve_docs_path(docs_dir)
+
     # 1. Zero Mental Math rule
-    # Check if question contains any digits
     has_numbers = bool(re.search(r"\d", question))
     if has_numbers:
         has_calculator_call = any(
@@ -112,23 +208,30 @@ def validate_audit(
                 "You must execute all arithmetic operations and formula calculations via 'python_calculator'.",
             )
 
-    # 2. Revision Awareness rule
-    # If Rev 1 was accessed, Rev 2 Errata MUST also be checked
-    rev1_keywords = ["01_VFD_Series_X200_Datasheet_Rev1.pdf", "Datasheet_Rev1", "Rev1"]
-    rev2_keywords = ["02_VFD_Series_X200_Errata_Rev2.pdf", "Errata_Rev2", "Rev2"]
+    # 2. Dynamic Revision Awareness rule
+    if docs_path.is_dir():
+        all_doc_files = sorted([p for p in docs_path.iterdir() if p.is_file()], key=lambda p: p.name)
+        superseding_doc_files = [p for p in all_doc_files if _is_superseding_file(p)]
 
-    rev1_accessed = any(_tool_accessed_file(call, rev1_keywords) for call in called_tools)
-    rev2_checked = any(_tool_accessed_file(call, rev2_keywords) for call in called_tools)
+        for base_doc in all_doc_files:
+            # Skip if the base document itself is already a superseding revision
+            if base_doc in superseding_doc_files:
+                continue
 
-    if rev1_accessed and not rev2_checked:
-        return (
-            False,
-            "Code-Gated Validation Error [Revision Awareness]: "
-            "'01_VFD_Series_X200_Datasheet_Rev1.pdf' was consulted, but superseding file "
-            "'02_VFD_Series_X200_Errata_Rev2.pdf' was not checked. "
-            "Rev 2 contains critical errata and supersedes Rev 1 specifications. "
-            "You must check '02_VFD_Series_X200_Errata_Rev2.pdf' before concluding.",
-        )
+            # If the agent consulted this base document
+            if _file_was_inspected(called_tools, base_doc.name):
+                # Check for dynamically associated superseding revisions in docs_dir
+                for sup_doc in superseding_doc_files:
+                    if _are_documents_associated(base_doc.name, sup_doc.name):
+                        if not _file_was_inspected(called_tools, sup_doc.name):
+                            return (
+                                False,
+                                f"Code-Gated Validation Error [Revision Awareness]: "
+                                f"'{base_doc.name}' was consulted, but superseding revision file "
+                                f"'{sup_doc.name}' was not checked. "
+                                f"Superseding revisions contain critical errata/ECNs and override conflicting specifications. "
+                                f"You must inspect '{sup_doc.name}' before concluding.",
+                            )
 
     # 3. Compliance audit completeness rule (Audit tasks require numerical value verification)
     if response.compliant is not None and response.value is None:
@@ -138,14 +241,39 @@ def validate_audit(
             "Audit tasks require both 'compliant' (bool) and the calculated numerical 'value' (float) for verification.",
         )
 
-    # 4. Code-Gated Citations rule
+    # 4. Code-Gated Citations rule (Dynamic file existence verification)
+    available_filenames: List[str] = []
+    if docs_path.is_dir():
+        available_filenames = sorted([p.name for p in docs_path.iterdir() if p.is_file()])
+
+    available_listing = (
+        f"Available documents in '{docs_dir}': {', '.join(available_filenames)}"
+        if available_filenames
+        else f"No documents found in directory '{docs_dir}'"
+    )
+
     if not response.source_doc or not str(response.source_doc).strip():
         return (
             False,
-            "Code-Gated Validation Error [Page Citations]: "
-            "'source_doc' is missing or empty. You must cite the exact source document "
-            "(e.g., '02_VFD_Series_X200_Errata_Rev2.pdf', '03_Cable_Protection_Standard_EN60364.pdf', "
-            "or '04_Cabinet_BOM_Line3.csv').",
+            f"Code-Gated Validation Error [Page Citations]: "
+            f"'source_doc' is missing or empty. You must cite an existing source document. "
+            f"{available_listing}.",
+        )
+
+    # Verify physical file existence on disk
+    cited_name = str(response.source_doc).strip()
+    file_exists_on_disk = (
+        os.path.isfile(cited_name)
+        or (docs_path.is_dir() and (docs_path / cited_name).is_file())
+        or (docs_path.is_dir() and (docs_path / Path(cited_name).name).is_file())
+    )
+
+    if not file_exists_on_disk:
+        return (
+            False,
+            f"Code-Gated Validation Error [Page Citations]: "
+            f"Cited 'source_doc' ('{cited_name}') does not exist on disk in '{docs_dir}'. "
+            f"{available_listing}.",
         )
 
     if response.page_number is None or response.page_number < 1:
@@ -153,7 +281,7 @@ def validate_audit(
             False,
             f"Code-Gated Validation Error [Page Citations]: "
             f"'page_number' must be an integer >= 1 (received: {response.page_number}). "
-            "You must cite the specific 1-indexed page number from the source document.",
+            f"Cite the 1-indexed page number of the verified source specification.",
         )
 
     return (True, "")

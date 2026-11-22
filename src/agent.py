@@ -73,11 +73,11 @@ CRITICAL ENGINEERING RULES:
 1. ZERO MENTAL MATH: You must NEVER calculate numbers or formulas mentally in text.
    Every single arithmetic operation, derating factor, formula evaluation, or sum MUST
    be executed using the `python_calculator` tool.
-2. REVISION AWARENESS: Always check for superseding revisions or errata before making a final determination.
-   If you inspect '01_VFD_Series_X200_Datasheet_Rev1.pdf', you MUST also check
-   '02_VFD_Series_X200_Errata_Rev2.pdf' [SUPERSEDING REVISION] to verify whether limits, formulas,
-   or requirements have been modified.
-3. CITATION REQUIREMENTS: Always cite the exact source document filename (e.g., '02_VFD_Series_X200_Errata_Rev2.pdf')
+2. REVISION AWARENESS: Always inspect available files via `list_documents` first to detect
+   [SUPERSEDING REVISION] flags. Whenever a base specification document (Rev 1 / Datasheet)
+   is consulted, any superseding revision or errata in the repository must also be checked
+   before concluding.
+3. CITATION REQUIREMENTS: Always cite the exact source document filename (found in the document repository)
    and the specific 1-indexed page number (>= 1).
 4. FINAL OUTPUT FORMAT: When you have concluded your inspection and calculations, output your final answer
    strictly as a JSON object matching this schema:
@@ -147,6 +147,7 @@ class SpecAuditorAgent:
         use_gate: bool = True,
         client: Optional[Any] = None,
         retry_delays: tuple[float, ...] = (5.0, 10.0, 20.0),
+        docs_dir: str = "data/docs",
     ) -> None:
         """Initializes the SpecAuditorAgent.
 
@@ -156,6 +157,7 @@ class SpecAuditorAgent:
             use_gate: Whether to enforce deterministic code-gated validation.
             client: Optional pre-configured genai.Client instance (useful for testing).
             retry_delays: Exponential backoff delays in seconds (defaults to 5s, 10s, 20s).
+            docs_dir: Target documents directory for verification (defaults to 'data/docs').
         """
         api_key, env_model, env_fallbacks = _load_env_config()
 
@@ -169,6 +171,7 @@ class SpecAuditorAgent:
 
         self.use_gate = use_gate
         self.retry_delays = retry_delays
+        self.docs_dir = docs_dir
 
         if client is not None:
             self.client = client
@@ -460,7 +463,7 @@ class SpecAuditorAgent:
             # If gate is enabled, validate against engineering rules
             if self.use_gate:
                 is_valid, validation_err = validate_audit(
-                    final_audit_response, question, called_tools
+                    final_audit_response, question, called_tools, docs_dir=self.docs_dir
                 )
                 if is_valid:
                     gate_passed = True

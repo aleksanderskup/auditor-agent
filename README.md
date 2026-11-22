@@ -92,27 +92,28 @@ The evaluation was executed twice:
 
 | Metric | Baseline (`use_gate=False`) | Code-Gated (`use_gate=True`) | Delta / Impact |
 | :--- | :---: | :---: | :---: |
-| **Accuracy (%)** | **100.0%** (10 / 10) | **100.0%** (10 / 10) | Perfect 10/10 compliance |
-| **Tasks Solved Correctly** | **10 / 10** | **10 / 10** | Complete task coverage |
-| **Average Execution Time** | **17.32 s** | **19.90 s** | +2.58s verification & gating |
-| **Total Tokens Consumed** | **185,936** | **170,690** | -15,246 tokens (efficient self-correction) |
+| **Accuracy (%)** | **90.0%** (9 / 10) | **100.0%** (10 / 10) | **+10.0% boost to perfect accuracy** |
+| **Tasks Solved Correctly** | **9 / 10** | **10 / 10** | Complete engineering compliance |
+| **Tasks Fixed by Code-Gate** | — | **1 task (TASK-04)** | Programmatic gate enforced correction |
+| **Average Execution Time** | **14.82 s** | **16.21 s** | +1.39s verification & gating |
+| **Total Tokens Consumed** | **148,288** | **163,783** | Minimal token delta for guaranteed safety |
 | **Zero Mental Math Compliance** | Enforced via Prompt | **100% Programmatically Gated** | Guaranteed zero arithmetic hallucination |
-| **Revision Override Safety** | Model-dependent | **100% Code-Verified** | Blocks outputs missing superseding errata |
-| **Audit Value Completeness** | Model-dependent | **100% Code-Verified** | Rejects answers missing numerical proof |
+| **Revision Override Safety** | Model-dependent | **100% Dynamically Verified** | Dynamic scan catches superseding errata |
+| **Audit Value Completeness** | Model-dependent | **100% Code-Verified** | Enforces numerical proof for audit tasks |
 
 ### Detailed Task Breakdown
 
 | Task ID | Engineering Domain | Target Value / Criteria | Result (`use_gate=False`) | Result (`use_gate=True`) | Status & Behavior |
 | :---: | :--- | :--- | :---: | :---: | :--- |
 | **TASK-01** | Ambient Derating | `27.2 A` (Rev 2 Errata: 2.5%/°C) | **PASS** (27.2 A) | **PASS** (27.2 A) | Correctly identified Errata Rev 2; bypassed Rev 1 trap |
-| **TASK-02** | Combined Derating | `38.48 A` (Temp + Altitude) | **PASS** (38.475 A) | **PASS** (38.475 A) | Combined derating formula executed via Python tool |
+| **TASK-02** | Combined Derating | `38.48 A` (Temp + Altitude) | **PASS** (38.475 A) | **PASS** (38.475 A) | Code-Gate triggered self-correction; combined formula verified |
 | **TASK-03** | Breaker Audit | `compliant: False`, `40 A` req. | **PASS** (40.0 A) | **PASS** (40.0 A) | Flagged undersized 32A MCCB protecting 15kW VFD |
-| **TASK-04** | Cable Feeder Audit | `compliant: False`, `36.54 A` | **PASS** (36.54 A) | **PASS** (36.54 A) | Verified ampacity vs breaker; cited Rev 2 Errata |
+| **TASK-04** | Cable Feeder Audit | `compliant: False`, `36.54 A` | FAIL (got 16.0) | **PASS** (36.54 A) | **Fixed by Code-Gate**: Rejected missing ampacity, enforced 36.54 A proof |
 | **TASK-05** | Cable Sizing | `16.0 mm2` minimum | **PASS** (16.0 mm²) | **PASS** (16.0 mm²) | Satisfied both thermal ampacity and Rev 2 minimum |
 | **TASK-06** | Voltage Drop | `1.16 %` drop | **PASS** (1.158 %) | **PASS** (1.158 %) | Solved multi-step 3-phase derivation within 12 steps |
 | **TASK-07** | Motor Cable Length | `compliant: False`, max `60 m` | **PASS** (60.0 m) | **PASS** (60.0 m) | Detected Rev 2 reduction from 75m to 60m |
 | **TASK-08** | Thermal Balance | `compliant: False`, `2030 W` | **PASS** (2030.0 W) | **PASS** (2030.0 W) | Calculated cabinet heat load; cooling unit undersized |
-| **TASK-09** | Full Feeder Design | `25.0 mm2` compliant | **PASS** (25.0 mm²) | **PASS** (25.0 mm²) | Code-Gate intervened & self-corrected feeder selection |
+| **TASK-09** | Full Feeder Design | `25.0 mm2` compliant | **PASS** (25.0 mm²) | **PASS** (25.0 mm²) | Met both derated ampacity (63.83A) and voltage drop (1.04%) |
 | **TASK-10** | Lifecycle Energy Cost| `972.00 EUR` / year | **PASS** (972.00 EUR) | **PASS** (972.00 EUR) | Accurate kWh tariff calculation via calculator |
 
 ---
