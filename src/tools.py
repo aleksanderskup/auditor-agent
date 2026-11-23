@@ -10,6 +10,7 @@ import contextlib
 import csv
 import io
 import math
+import os
 from pathlib import Path
 import re
 import sys
@@ -38,6 +39,14 @@ __all__: Final[List[str]] = [
 
 def _get_docs_directory() -> Path:
     """Locates and returns the data/docs directory path."""
+    env_docs = os.getenv("DOCS_DIR")
+    if env_docs:
+        p = Path(env_docs).resolve()
+        if p.is_dir():
+            return p
+        repo_env = Path(__file__).resolve().parent.parent / env_docs
+        if repo_env.is_dir():
+            return repo_env
     cwd_docs = Path("data/docs").resolve()
     if cwd_docs.is_dir():
         return cwd_docs
@@ -85,7 +94,10 @@ def list_documents() -> str:
     if not entries:
         return f"Documents directory '{docs_dir}' is empty."
 
-    supersede_pattern = re.compile(r"(errata|rev\s*2|revision\s*2)", re.IGNORECASE)
+    supersede_pattern = re.compile(
+        r"\b(errata|rev\s*[2-9]|revision\s*[2-9]|ecn|amendment|supersedes|superseding)\b",
+        re.IGNORECASE,
+    )
     document_summaries: List[str] = []
 
     for entry in entries:

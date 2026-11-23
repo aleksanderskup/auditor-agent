@@ -92,8 +92,8 @@ CRITICAL ENGINEERING RULES:
 """
 
 
-def _load_env_config() -> tuple[str, str, List[str]]:
-    """Retrieves GEMINI_API_KEY, MODEL_NAME, and FALLBACK_MODELS strictly from .env file."""
+def _load_env_config() -> Dict[str, Any]:
+    """Retrieves all agent and runtime configuration strictly from environment and .env file."""
     env_path = Path(__file__).resolve().parent.parent / ".env"
     env_vars: Dict[str, str] = {}
 
@@ -129,49 +129,118 @@ def _load_env_config() -> tuple[str, str, List[str]]:
             if cleaned and cleaned not in fallback_models:
                 fallback_models.append(cleaned)
 
-    return api_key, model_name, fallback_models
+    # Max while loop steps (default: 15)
+    max_steps_raw = os.getenv("MAX_STEPS", env_vars.get("MAX_STEPS", "15")).strip()
+    try:
+        max_steps = int(max_steps_raw)
+    except ValueError:
+        max_steps = 15
+
+    # Max gate self-correction retries (default: 2)
+    max_gate_retries_raw = os.getenv("MAX_GATE_RETRIES", env_vars.get("MAX_GATE_RETRIES", "2")).strip()
+    try:
+        max_gate_retries = int(max_gate_retries_raw)
+    except ValueError:
+        max_gate_retries = 2
+
+    # Default gate enablement (default: True)
+    use_gate_raw = os.getenv("USE_GATE", env_vars.get("USE_GATE", "true")).strip().lower()
+    use_gate = use_gate_raw in ("true", "1", "yes")
+
+    # Documents directory (default: 'data/docs')
+    docs_dir = os.getenv("DOCS_DIR", env_vars.get("DOCS_DIR", "data/docs")).strip()
+
+    # API Retry configuration
+    retry_attempts_raw = os.getenv("API_RETRY_ATTEMPTS", env_vars.get("API_RETRY_ATTEMPTS", "3")).strip()
+    try:
+        api_retry_attempts = int(retry_attempts_raw)
+    except ValueError:
+        api_retry_attempts = 3
+
+    retry_base_delay_raw = os.getenv("API_RETRY_BASE_DELAY", env_vars.get("API_RETRY_BASE_DELAY", "5.0")).strip()
+    try:
+        api_retry_base_delay = float(retry_base_delay_raw)
+    except ValueError:
+        api_retry_base_delay = 5.0
+
+    # Build exponential backoff tuple: e.g. base=5, attempts=3 -> (5.0, 10.0, 20.0)
+    retry_delays = tuple(api_retry_base_delay * (2 ** i) for i in range(api_retry_attempts))
+
+    # Evaluation settings
+    eval_delay_raw = os.getenv("EVAL_DELAY_SECONDS", env_vars.get("EVAL_DELAY_SECONDS", "3.0")).strip()
+    try:
+        eval_delay_seconds = float(eval_delay_raw)
+    except ValueError:
+        eval_delay_seconds = 3.0
+
+    eval_cases_path = os.getenv("EVAL_CASES_PATH", env_vars.get("EVAL_CASES_PATH", "data/eval_cases.json")).strip()
+    eval_results_path = os.getenv("EVAL_RESULTS_PATH", env_vars.get("EVAL_RESULTS_PATH", "eval_results.json")).strip()
+
+    return {
+        "api_key": api_key,
+        "model_name": model_name,
+        "fallback_models": fallback_models,
+        "max_steps": max_steps,
+        "max_gate_retries": max_gate_retries,
+        "use_gate": use_gate,
+        "docs_dir": docs_dir,
+        "api_retry_attempts": api_retry_attempts,
+        "api_retry_base_delay": api_retry_base_delay,
+        "retry_delays": retry_delays,
+        "eval_delay_seconds": eval_delay_seconds,
+        "eval_cases_path": eval_cases_path,
+        "eval_results_path": eval_results_path,
+    }
 
 
 class SpecAuditorAgent:
     """Industrial Specification & BOM Auditor Agent using official google-genai SDK.
 
-    Executes an explicit while loop (max 12 steps) handling tool calls and enforces
-    code-gated validation with up to 2 self-correction attempts.
-    All models used by the agent are loaded strictly from the .env file.
+    Executes an explicit while loop handling tool calls and enforces
+    code-gated validation with automatic self-correction attempts.
+    All runtime limits, document paths, and model identifiers are loaded strictly from .env.
     """
 
     def __init__(
         self,
         model_name: Optional[str] = None,
         fallback_models: Optional[List[str]] = None,
-        use_gate: bool = True,
+        use_gate: Optional[bool] = None,
         client: Optional[Any] = None,
-        retry_delays: tuple[float, ...] = (5.0, 10.0, 20.0),
-        docs_dir: str = "data/docs",
+        retry_delays: Optional[tuple[float, ...]] = None,
+        docs_dir: Optional[str] = None,
+        max_steps: Optional[int] = None,
+        max_gate_retries: Optional[int] = None,
     ) -> None:
         """Initializes the SpecAuditorAgent.
 
         Args:
             model_name: Primary Gemini model. If None, loaded from MODEL_NAME in .env.
             fallback_models: List of fallback models on high demand. If None, loaded from FALLBACK_MODELS in .env.
-            use_gate: Whether to enforce deterministic code-gated validation.
+            use_gate: Whether to enforce deterministic code-gated validation (defaults to USE_GATE in .env).
             client: Optional pre-configured genai.Client instance (useful for testing).
-            retry_delays: Exponential backoff delays in seconds (defaults to 5s, 10s, 20s).
-            docs_dir: Target documents directory for verification (defaults to 'data/docs').
+            retry_delays: Exponential backoff delays in seconds (defaults to API_RETRY_BASE_DELAY in .env).
+            docs_dir: Target documents directory for verification (defaults to DOCS_DIR in .env).
+            max_steps: Maximum reasoning and tool execution steps (defaults to MAX_STEPS in .env).
+            max_gate_retries: Maximum self-correction retries (defaults to MAX_GATE_RETRIES in .env).
         """
-        api_key, env_model, env_fallbacks = _load_env_config()
+        cfg = _load_env_config()
 
         # Primary model strictly from .env unless explicitly passed
-        self.model_name = model_name or env_model
+        self.model_name = model_name or cfg["model_name"]
         if not self.model_name:
             raise ValueError("MODEL_NAME must be defined in .env file.")
 
         # Fallback models strictly from .env unless explicitly passed
-        self.fallback_models = fallback_models if fallback_models is not None else env_fallbacks
+        self.fallback_models = fallback_models if fallback_models is not None else cfg["fallback_models"]
 
-        self.use_gate = use_gate
-        self.retry_delays = retry_delays
-        self.docs_dir = docs_dir
+        self.use_gate = use_gate if use_gate is not None else cfg["use_gate"]
+        self.retry_delays = retry_delays if retry_delays is not None else cfg["retry_delays"]
+        self.docs_dir = docs_dir or cfg["docs_dir"]
+        self.max_steps = max_steps if max_steps is not None else cfg["max_steps"]
+        self.max_gate_retries = max_gate_retries if max_gate_retries is not None else cfg["max_gate_retries"]
+
+        api_key = cfg["api_key"]
 
         if client is not None:
             self.client = client
@@ -312,11 +381,18 @@ class SpecAuditorAgent:
 
         return AuditResponse(**data)
 
-    def audit(self, question: str) -> Dict[str, Any]:
+    def audit(
+        self,
+        question: str,
+        max_steps: Optional[int] = None,
+        max_retries: Optional[int] = None,
+    ) -> Dict[str, Any]:
         """Runs the audit agent on the given question with explicit tool loop and gate.
 
         Args:
             question: Engineering audit question or task description.
+            max_steps: Maximum loop steps (defaults to MAX_STEPS from .env).
+            max_retries: Maximum gate self-correction retries (defaults to MAX_GATE_RETRIES from .env).
 
         Returns:
             Dictionary containing:
@@ -341,7 +417,8 @@ class SpecAuditorAgent:
         gate_triggered = False
         gate_passed = True
         gate_attempts = 0
-        max_corrections = 2
+        effective_max_corrections = max_retries if max_retries is not None else self.max_gate_retries
+        effective_max_steps = max_steps if max_steps is not None else self.max_steps
 
         # Initialize conversation contents
         contents: List[Any] = [
@@ -352,11 +429,10 @@ class SpecAuditorAgent:
         ]
 
         step = 0
-        max_steps = 12
         final_audit_response: Optional[AuditResponse] = None
         last_used_model = self.model_name
 
-        while step < max_steps:
+        while step < effective_max_steps:
             step += 1
 
             config = types.GenerateContentConfig(
@@ -436,7 +512,7 @@ class SpecAuditorAgent:
             try:
                 final_audit_response = self._parse_response(raw_text)
             except Exception as parse_exc:
-                if self.use_gate and gate_attempts < max_corrections:
+                if self.use_gate and gate_attempts < effective_max_corrections:
                     gate_attempts += 1
                     gate_triggered = True
                     gate_passed = False
@@ -471,7 +547,7 @@ class SpecAuditorAgent:
                 else:
                     gate_triggered = True
                     gate_passed = False
-                    if gate_attempts < max_corrections:
+                    if gate_attempts < effective_max_corrections:
                         gate_attempts += 1
                         contents.append(
                             types.Content(

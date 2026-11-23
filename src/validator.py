@@ -166,7 +166,7 @@ def validate_audit(
     response: AuditResponse,
     question: str,
     called_tools: List[Dict[str, Any]],
-    docs_dir: str = "data/docs",
+    docs_dir: Optional[str] = None,
 ) -> Tuple[bool, str]:
     """Validates an audit response dynamically without hardcoded document names.
 
@@ -174,7 +174,7 @@ def validate_audit(
     message for model self-correction) if:
     1. Zero Mental Math: The question contains numeric parameters, but called_tools contains
        no calls to 'python_calculator'.
-    2. Dynamic Revision Awareness: The agent opened a base document, but a dynamically
+    2. Dynamic Revision Awareness: The agent opened a document, but a dynamically
        discovered superseding revision/errata file in docs_dir was not inspected.
     3. Audit Verification Completeness: The question is an audit verification ('compliant' is not None),
        but 'value' is None. Both are required for technical audit verification.
@@ -186,11 +186,13 @@ def validate_audit(
         question: Original audit question posed to the agent.
         called_tools: List of logged tool call dictionaries during agent execution.
         docs_dir: Directory path containing the target engineering documents.
+                  If None, loaded from DOCS_DIR environment variable (default: 'data/docs').
 
     Returns:
         Tuple of (is_valid: bool, error_message: str). If valid, error_message is empty.
     """
-    docs_path = _resolve_docs_path(docs_dir)
+    effective_docs_dir = docs_dir or os.getenv("DOCS_DIR", "data/docs")
+    docs_path = _resolve_docs_path(effective_docs_dir)
 
     # 1. Zero Mental Math rule
     has_numbers = bool(re.search(r"\d", question))
@@ -213,21 +215,17 @@ def validate_audit(
         all_doc_files = sorted([p for p in docs_path.iterdir() if p.is_file()], key=lambda p: p.name)
         superseding_doc_files = [p for p in all_doc_files if _is_superseding_file(p)]
 
-        for base_doc in all_doc_files:
-            # Skip if the base document itself is already a superseding revision
-            if base_doc in superseding_doc_files:
-                continue
-
-            # If the agent consulted this base document
-            if _file_was_inspected(called_tools, base_doc.name):
+        for doc in all_doc_files:
+            # If the agent consulted this document
+            if _file_was_inspected(called_tools, doc.name):
                 # Check for dynamically associated superseding revisions in docs_dir
                 for sup_doc in superseding_doc_files:
-                    if _are_documents_associated(base_doc.name, sup_doc.name):
+                    if sup_doc.name != doc.name and _are_documents_associated(doc.name, sup_doc.name):
                         if not _file_was_inspected(called_tools, sup_doc.name):
                             return (
                                 False,
                                 f"Code-Gated Validation Error [Revision Awareness]: "
-                                f"'{base_doc.name}' was consulted, but superseding revision file "
+                                f"'{doc.name}' was consulted, but superseding revision file "
                                 f"'{sup_doc.name}' was not checked. "
                                 f"Superseding revisions contain critical errata/ECNs and override conflicting specifications. "
                                 f"You must inspect '{sup_doc.name}' before concluding.",

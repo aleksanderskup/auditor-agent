@@ -8,6 +8,7 @@ Compares accuracy, self-correction impact, execution time, and token consumption
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import sys
 import time
@@ -152,20 +153,26 @@ def run_evaluation_suite(
 
 
 def main() -> None:
-    cases_file = PROJECT_ROOT / "data" / "eval_cases.json"
+    cases_path_str = os.getenv("EVAL_CASES_PATH", "data/eval_cases.json").strip()
+    cases_file = Path(cases_path_str)
+    if not cases_file.is_file():
+        cases_file = PROJECT_ROOT / cases_path_str
+
     if not cases_file.is_file():
         print(f"Error: Cases file not found at {cases_file}")
         sys.exit(1)
 
+    eval_delay = float(os.getenv("EVAL_DELAY_SECONDS", "3.0"))
+
     with cases_file.open("r", encoding="utf-8") as f:
         cases: List[Dict[str, Any]] = json.load(f)
 
-    print(f"Loaded {len(cases)} audit cases from {cases_file.name}.")
+    print(f"Loaded {len(cases)} audit cases from {cases_file.name} (delay: {eval_delay}s).")
 
     # Run 1: Without Code-Gate
     agent_no_gate = SpecAuditorAgent(use_gate=False)
-    print(f"Agent Model Config from .env: Primary='{agent_no_gate.model_name}', Fallbacks={agent_no_gate.fallback_models}")
-    results_no_gate = run_evaluation_suite(cases, use_gate=False, agent=agent_no_gate, delay_between_tasks=3.0)
+    print(f"Agent Model Config from .env: Primary='{agent_no_gate.model_name}', Fallbacks={agent_no_gate.fallback_models}, max_steps={agent_no_gate.max_steps}")
+    results_no_gate = run_evaluation_suite(cases, use_gate=False, agent=agent_no_gate, delay_between_tasks=eval_delay)
 
     # Cooldown between suites
     print("\nWaiting 5 seconds before starting Code-Gated run...")
@@ -173,7 +180,7 @@ def main() -> None:
 
     # Run 2: With Code-Gate
     agent_with_gate = SpecAuditorAgent(use_gate=True)
-    results_with_gate = run_evaluation_suite(cases, use_gate=True, agent=agent_with_gate, delay_between_tasks=3.0)
+    results_with_gate = run_evaluation_suite(cases, use_gate=True, agent=agent_with_gate, delay_between_tasks=eval_delay)
 
     # Aggregate Statistics
     total_cases = len(cases)
@@ -257,7 +264,11 @@ def main() -> None:
         ],
     }
 
-    results_file = PROJECT_ROOT / "eval_results.json"
+    results_path_str = os.getenv("EVAL_RESULTS_PATH", "eval_results.json").strip()
+    results_file = Path(results_path_str)
+    if not results_file.is_absolute():
+        results_file = PROJECT_ROOT / results_path_str
+
     with results_file.open("w", encoding="utf-8") as f:
         json.dump(output_data, f, indent=2, ensure_ascii=False)
 

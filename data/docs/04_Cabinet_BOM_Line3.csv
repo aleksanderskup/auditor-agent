@@ -1,6 +1,13 @@
 item_id,part_number,description,qty,unit,installation_notes
-VFD-1,X200-150,15kW 3-phase AC Drive,2,pcs,Conveyor drive; cabinet ambient 45C; motor cable 65m; no output choke
-VFD-2,X200-075,7.5kW 3-phase AC Drive,3,pcs,Pump drive; cabinet ambient 45C; motor cable 40m; no output choke
-CB-1,MCCB-32A,3-pole Molded Case Circuit Breaker 32A,2,pcs,Main feeder protection for VFD-1 (X200-150)
-CBL-1,Cu-4x10mm2,Copper PVC power cable 4x10mm2,130,m,Feeder for VFD-1; ambient 40C; 3 circuits grouped on tray
-FAN-1,COOL-1500W,Enclosure air conditioner 1500W,1,pcs,Cooling for Line 3 cabinet (PLC and 24V PSU losses = 350W)
+VFD-1,X200-150,15kW 3-phase AC Drive,2,pcs,Conveyor drive; cabinet ambient 45C; motor cable 65m; no output choke; f_sw=4kHz
+VFD-2,X200-075,7.5kW 3-phase AC Drive,3,pcs,Pump drive; cabinet ambient 45C; motor cable 40m; no output choke; f_sw=4kHz
+VFD-3,X200-220,22kW 3-phase AC Drive,1,pcs,Extruder main drive; cabinet ambient 44C; altitude 1600m; f_sw=8kHz low acoustic noise mode; motor cable 55m
+CB-1,MCCB-32A,3-pole Molded Case Circuit Breaker 32A,2,pcs,Main feeder protection for VFD-1 (X200-150); Icu=25kA
+CB-2,MCCB-63A-15kA,3-pole Molded Case Circuit Breaker 63A,1,pcs,Main feeder protection for VFD-3 (X200-220); Icu=15kA
+CB-3,MCB-20A,3-pole Miniature Circuit Breaker 20A,3,pcs,Branch protection for VFD-2 (X200-075); Icu=10kA
+CBL-1,Cu-4x10mm2,Copper PVC power cable 4x10mm2,130,m,Feeder for VFD-1; ambient 40C; 3 circuits grouped on tray (Method E)
+CBL-2,Cu-4x25mm2,Copper PVC power cable 4x25mm2,85,m,Feeder for VFD-3; ambient 45C; 2 circuits enclosed in conduit (Method B2)
+FAN-1,COOL-1500W,Enclosure air conditioner 1500W,1,pcs,Cabinet climate control unit; rated sensible cooling capacity 1500W
+PSU-1,SITOP-24V-20A,24V DC 20A Power Supply,2,pcs,Auxiliary control power supply; 90% efficiency (heat dissipation 48W each)
+PLC-1,S7-1500-SYS,Modular PLC Rack with 8 IO modules,1,pcs,Line 3 controller rack; heat dissipation 65W
+CHOKE-1,NONE,External AC Line Reactor,0,pcs,No AC line reactor installed on Line 3 feeder busbar
