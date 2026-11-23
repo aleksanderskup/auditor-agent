@@ -105,7 +105,7 @@ def run_evaluation_suite(
     cases: List[Dict[str, Any]],
     use_gate: bool,
     agent: SpecAuditorAgent,
-    delay_between_tasks: float = 3.0,
+    delay_between_tasks: float = 1.0,
 ) -> List[Dict[str, Any]]:
     """Runs the agent across all test cases with or without the gate."""
     mode_label = "WITH CODE-GATE" if use_gate else "WITHOUT CODE-GATE"
@@ -210,7 +210,7 @@ def main() -> None:
         print(f"Error: Cases file not found at {cases_file}")
         sys.exit(1)
 
-    eval_delay = float(os.getenv("EVAL_DELAY_SECONDS", "3.0"))
+    eval_delay = float(os.getenv("EVAL_DELAY_SECONDS", "1.0"))
 
     with cases_file.open("r", encoding="utf-8") as f:
         cases: List[Dict[str, Any]] = json.load(f)

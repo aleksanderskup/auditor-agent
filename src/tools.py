@@ -309,6 +309,10 @@ def python_calculator(code: str) -> str:
 
     try:
         parsed_ast = ast.parse(cleaned_code)
+        for node in ast.walk(parsed_ast):
+            if isinstance(node, ast.While):
+                return "Error (SafetyRestriction): 'while' loops are restricted in python_calculator to prevent infinite execution. Use direct formulas, for-loops, or math functions."
+
         if not parsed_ast.body:
             return "Executed successfully (empty statement)."
 

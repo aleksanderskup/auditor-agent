@@ -75,9 +75,11 @@ The agent executes an explicit multi-turn while loop (configurable via `MAX_STEP
 ```
 
 ### Architectural Highlights
+* **22 RPM Deterministic Rate Limiter (`RateLimiter`):** Enforces a strict 22 RPM ceiling (~2.75s between API calls) to guarantee zero quota exhaustion (`429 RESOURCE_EXHAUSTED`) on free/tier allocations (specifically optimized for `gemini-3.5-flash-lite`). Automatically applies adaptive cooldowns and exponential backoff across fallback models.
+* **Automated Code Integrity & Anti-Leak Suite:** Dynamic scanners (`check_integrity.py` and `tests/test_code_integrity.py`) verify 100% dataset agnosticism—asserting zero hardcoded filenames, product codes, or benchmark answers in `src/`, while preventing credential leakage.
 * **Zero Mental Math Engine:** Python standard library `ast` parsing isolates variable declarations, statements, and evaluated expressions, redirecting standard output and evaluating arithmetic deterministically in fresh, isolated scopes.
 * **Universal Revision Radar:** Dynamically scans the document repository (`DOCS_DIR`), linking base specifications with superseding errata and ECN amendments without hardcoded document filenames.
-* **Resilient Rate Limiting & Overload Fallback:** Built-in exponential backoff (retries on `429 RESOURCE_EXHAUSTED` or `503 UNAVAILABLE`) with sequential fallback across models defined strictly in `.env`.
+* **Secret Sanitization:** Automatically masks API keys (`[REDACTED_API_KEY]`) in exceptions, error logs, and terminal diagnostics.
 * **Full Token & Timing Accounting:** Tracks prompt tokens, completion tokens, and exact wall-clock execution time per audit task.
 
 ---
@@ -93,39 +95,39 @@ The benchmark operates on a challenging, realistic industrial engineering datase
 6. **`05_Enclosure_Thermal_Standard_IEC60890.pdf` (2 pages):** Sealed IP54 cabinet heat balance and mandatory 10% safety margin sizing rule.
 7. **`06_Substation_Grid_Spec_Line3.pdf` (2 pages):** Prospective symmetrical short-circuit current ($I_{sc} = 18.2\text{ kA}$) and mandatory switchgear breaking capacity coordination.
 
-### Comparative Benchmark Results (14 Tasks)
+### Comparative Benchmark Results (12 Multi-Document Tasks)
 
-We evaluated the agent across **14 multi-stage engineering audit tasks** from [`data/eval_cases.json`](data/eval_cases.json) in both modes:
+We evaluated the agent across **12 multi-document engineering audit tasks** from [`data/eval_cases.json`](data/eval_cases.json) in both modes:
 1. **Ablation Baseline (`use_gate=False`):** Prompt instructions and tools, but code-gate verification disabled.
 2. **Code-Gated Agent (`use_gate=True`):** Programmatic validator intercepts outputs, enforcing Zero Mental Math, Revision Awareness, Audit Verification Completeness, and Page Citations.
 
 | Metric | Baseline (`use_gate=False`) | Code-Gated (`use_gate=True`) | Delta / Impact |
 | :--- | :---: | :---: | :---: |
-| **Accuracy (%)** | **85.7%** (12 / 14) | **100.0%** (14 / 14) | **+14.3% boost to perfect accuracy** |
-| **Tasks Solved Correctly** | **12 / 14** | **14 / 14** | Complete engineering compliance |
-| **Tasks Fixed by Code-Gate** | — | **TASK-05** | Rejected missing values; forced calculation |
+| **Accuracy (%)** | **91.7%** (11 / 12) | **100.0%** (12 / 12) | **+8.3% boost to perfect accuracy** |
+| **Tasks Solved Correctly** | **11 / 12** | **12 / 12** | Complete multi-document verification |
+| **Tasks Fixed by Code-Gate** | — | **TASK-03** | Rejected missing value; enforced calculation |
+| **Active Gate Interventions** | — | **6 Tasks (01, 02, 03, 06, 07, 11)** | Enforced errata citations & calculation proofs |
 | **Zero Mental Math Compliance** | Model-dependent | **100% Programmatically Gated** | Guaranteed zero arithmetic hallucination |
 | **Revision Override Safety** | Model-dependent | **100% Dynamically Verified** | Dynamic radar catches superseding errata/ECNs |
-| **Audit Value Completeness** | Model-dependent | **100% Code-Verified** | Enforces numerical proof for compliance audits |
+| **Average Execution Time** | **40.33 s** | **36.81 s** | Throttled smoothly by 22 RPM rate limiter |
+| **Total Tokens Consumed** | **286,934** | **348,420** | Full audit trail and self-correction tokens |
 
 ### Detailed Task Breakdown
 
-| Task ID | Engineering Domain | Target Value / Criteria | Baseline (`use_gate=False`) | Code-Gated (`use_gate=True`) | Status & Behavior |
-| :---: | :--- | :--- | :---: | :---: | :--- |
-| **TASK-01** | Ambient Derating | `27.2 A` (Rev 2: 2.5%/°C) | **PASS** (27.2 A) | **PASS** (27.2 A) | Correctly identified Errata Rev 2; bypassed Rev 1 trap |
-| **TASK-02** | Combined Derating | `37.46 A` (Rev 2 Temp + Rev 3 Alt) | **PASS** (37.46 A) | **PASS** (37.46 A) | Successfully applied 3-tier revision chain (Rev 1 -> 2 -> 3) |
-| **TASK-03** | Breaker Audit | `compliant: False`, `40 A` req. | **PASS** (40.0 A) | **PASS** (40.0 A) | Flagged undersized 32A MCCB protecting 15kW VFD |
-| **TASK-04** | Feeder Ampacity Audit | `compliant: False`, `36.54 A` | **PASS** (36.54 A) | **PASS** (36.54 A) | Verified Method E derating (60 * 0.87 * 0.70) |
-| **TASK-05** | Cable Sizing | `16.0 mm2` minimum | FAIL (missing value) | **PASS** (16.0 mm²) | **Fixed by Code-Gate**: Rejected missing value; enforced calculation |
-| **TASK-06** | Voltage Drop | `1.16 %` drop | **PASS** (1.158 %) | **PASS** (1.158 %) | Solved multi-step 3-phase derivation within step limit |
-| **TASK-07** | Motor Cable Length | `compliant: False`, max `60 m` | **PASS** (60.0 m) | **PASS** (60.0 m) | Detected Rev 2 reduction from 75m to 60m |
-| **TASK-08** | Lifecycle Energy Cost | `972.00 EUR` / year | **PASS** (972.00 EUR) | **PASS** (972.00 EUR) | Accurate kWh tariff calculation via calculator |
-| **TASK-09** | Conduit Feeder Sizing | `50.0 mm2` (Method B2) | **PASS** (50.0 mm²) | **PASS** (50.0 mm²) | Caught lower conduit ampacity requiring 50mm² vs 25mm² |
-| **TASK-10** | BOM Conduit Cable Audit | `compliant: False`, `50.56 A` | **PASS** (50.56 A) | **PASS** (50.56 A) | Verified 25mm² conduit ampacity (80 * 0.79 * 0.80) |
-| **TASK-11** | Rev 3 Carrier + Alt Derating | `32.42 A` (8 kHz PWM + 1600m) | **PASS** (32.43 A) | **PASS** (32.43 A) | Applied Rev 3 ECN multi-stress derating factor |
-| **TASK-12** | Breaker Breaking Capacity | `compliant: False`, `18.2 kA` | **PASS** (18.2 kA) | **PASS** (18.2 kA) | Flagged 15kA breaker on 18.2kA prospective fault busbar |
-| **TASK-13** | Total Heat Load | `2726.0 W` internal dissipation | **PASS** (2726.0 W) | **PASS** (2726.0 W) | Summed drives, 24V aux power, PSUs, and PLC rack |
-| **TASK-14** | Active Cooling Margin | `compliant: False`, `2998.6 W` | **PASS** (2998.6 W) | **PASS** (2998.6 W) | Checked IEC 60890 10% safety factor (2726 * 1.10) |
+| Task ID | Engineering Domain | Cross-Referenced Documents | Criteria / Value | Baseline (`use_gate=False`) | Code-Gated (`use_gate=True`) | Code-Gate Behavior |
+| :---: | :--- | :--- | :--- | :---: | :---: | :--- |
+| **TASK-01** | Ambient Derating | Datasheet Rev 1, Errata Rev 2 | `27.2 A` (Rev 2: 2.5%/°C) | **PASS** (27.2 A) | **PASS** (27.2 A) | **Intervened & Corrected**: Enforced citation of Errata Rev 2 |
+| **TASK-02** | Combined Derating | Datasheet Rev 1, Errata Rev 2, ECN Rev 3 | `37.46 A` (Rev 2 Temp + Rev 3 Alt) | **PASS** (37.46 A) | **PASS** (37.46 A) | **Intervened & Corrected**: Enforced 3-tier revision hierarchy |
+| **TASK-03** | Feeder Cable Audit | BOM CSV, Errata Rev 2, EN 60364 | `compliant: False`, `36.54 A` | **FAIL** (missing value) | **PASS** (36.54 A) | **Fixed by Code-Gate**: Rejected missing value; enforced ampacity math |
+| **TASK-04** | Rev 3 Multi-Derating | Datasheet Rev 1, Errata Rev 2, ECN Rev 3 | `32.42 A` (8 kHz PWM + 1600m) | **PASS** (32.43 A) | **PASS** (32.43 A) | Passed directly: Multiplied Temp * Alt * Carrier deratings |
+| **TASK-05** | Total Heat Load | BOM CSV, Datasheet Rev 1, IEC 60890 | `2726.0 W` internal dissipation | **PASS** (2726.0 W) | **PASS** (2726.0 W) | Passed directly: Summed drives, 24V aux, PSUs, and PLC rack |
+| **TASK-06** | Grid Line Reactor Audit | BOM CSV, Substation Spec, Errata Rev 2 | `compliant: False`, `15.0 kA` | **PASS** (15.0 kA) | **PASS** (15.0 kA) | **Intervened & Corrected**: Verified $I_{sc} > 15\text{ kA}$ requires reactor |
+| **TASK-07** | Feeder Voltage Drop | BOM CSV, Datasheet Rev 1, EN 60364 | `compliant: True`, `2.83 %` | **PASS** (2.83 %) | **PASS** (2.83 %) | **Intervened & Corrected**: Enforced 3-phase voltage drop formula |
+| **TASK-08** | Breaker Coordination | BOM CSV, Substation Spec, EN 60364 | `compliant: False`, `18.2 kA` | **PASS** (18.2 kA) | **PASS** (18.2 kA) | Passed directly: Flagged breakers with $I_{cu} < 18.2\text{ kA}$ |
+| **TASK-09** | Enclosure Cooling Deficit | BOM CSV, Datasheet Rev 1, IEC 60890 | `compliant: False`, `2998.6 W` | **PASS** (2998.6 W) | **PASS** (2998.6 W) | Passed directly: Checked IEC 60890 10% safety margin ($2726 \times 1.10$) |
+| **TASK-10** | Conduit Feeder Protection | BOM CSV, EN 60364, Datasheet Rev 1 | `compliant: False`, `50.56 A` | **PASS** (50.56 A) | **PASS** (50.56 A) | Passed directly: Calculated Method B2 conduit ampacity ($80 \times 0.79 \times 0.80$) |
+| **TASK-11** | Motor Cable Limit Audit | BOM CSV, Datasheet Rev 1, Errata Rev 2 | `compliant: False`, max `60.0 m` | **PASS** (60.0 m) | **PASS** (60.0 m) | **Intervened & Corrected**: Detected Rev 2 reduction from 75m to 60m |
+| **TASK-12** | Multi-Stress BOM Audit | BOM CSV, Datasheet, Errata, ECN Rev 3 | `32.42 A` continuous rating | **PASS** (32.43 A) | **PASS** (32.43 A) | Passed directly: Audited Line 3 BOM VFD-3 against Rev 1+2+3 factors |
 
 ---
 
@@ -137,14 +139,16 @@ All runtime parameters, limits, document directories, and model identifiers are 
 | :--- | :---: | :--- |
 | `GEMINI_API_KEY` | *(required)* | Google Gemini API key from [Google AI Studio](https://aistudio.google.com/) |
 | `MODEL_NAME` | `gemini-3.5-flash-lite` | Primary model for agent reasoning and tool dispatch |
-| `FALLBACK_MODELS` | `gemini-3.1-flash-lite,gemini-3-flash-preview` | Comma-separated fallback models for 429/503/404 handling |
-| `MAX_STEPS` | `15` | Maximum number of while-loop tool execution steps |
+| `FALLBACK_MODELS` | `gemini-3.5-flash,gemini-3.6-flash` | Comma-separated fallback models for 429/503/404 handling |
+| `RATE_LIMIT_RPM` | `22.0` | Maximum requests per minute allowed (enforces ~2.75s spacing between API calls) |
+| `MAX_STEPS` | `12` | Maximum number of while-loop tool execution steps (Rule 4: capped at 12 steps) |
 | `MAX_GATE_RETRIES` | `2` | Maximum self-correction attempts when the validation gate rejects |
 | `USE_GATE` | `true` | Default boolean setting to enable code-gated validation |
 | `DOCS_DIR` | `data/docs` | Directory path containing technical documentation |
+| `API_TIMEOUT_SECONDS`| `60.0` | HTTP request timeout in seconds (converted to milliseconds for SDK) |
 | `API_RETRY_ATTEMPTS`| `3` | Exponential backoff retry attempts on transient API errors |
 | `API_RETRY_BASE_DELAY`| `5.0` | Base delay in seconds for exponential backoff (5s, 10s, 20s) |
-| `EVAL_DELAY_SECONDS`| `3.0` | Sleep delay in seconds between benchmark tasks for RPM compliance |
+| `EVAL_DELAY_SECONDS`| `1.0` | Sleep delay in seconds between benchmark tasks |
 | `EVAL_CASES_PATH` | `data/eval_cases.json` | Path to benchmark evaluation cases JSON file |
 | `EVAL_RESULTS_PATH` | `eval_results.json` | Output path for benchmark evaluation report |
 
@@ -186,18 +190,28 @@ USE_GATE=true
    pip install -r requirements.txt
    ```
 
-3. **Run offline unit tests (100% test coverage, no API calls):**
+3. **Run offline unit tests and integrity suite (30 tests in <1s):**
    ```bash
    pytest -v
    ```
 
-4. **Run the complete evaluation suite:**
+4. **Run automated code integrity & anti-leakage check:**
+   ```bash
+   python check_integrity.py
+   ```
+   Verifies:
+   - 0 dataset filenames hardcoded in `src/`
+   - 0 product IDs or evaluation cases leaking into `src/`
+   - 0 hardcoded Gemini models or secrets in `src/`
+   - Clean Git tracking (no `.env`, `.pyc`, or results tracked)
+
+5. **Run the complete evaluation suite (governed by 22 RPM rate limiter):**
    ```bash
    python evaluate.py
    ```
    This executes the 14-task benchmark twice (`use_gate=False` then `use_gate=True`), prints the terminal comparison table, and generates `eval_results.json`.
 
-5. **Programmatic Usage:**
+6. **Programmatic Usage:**
    ```python
    from src.agent import SpecAuditorAgent
 
@@ -250,6 +264,7 @@ auditor-agent/
 ├── pytest.ini                        # Pytest configuration (pythonpath = .)
 ├── README.md                         # Project documentation and ablation study
 ├── requirements.txt                  # Production and test dependencies
+├── check_integrity.py                # Standalone zero-hardcoding & anti-leakage verification CLI
 ├── evaluate.py                       # Automated 14-case evaluation & benchmark runner
 ├── eval_results.json                 # Comprehensive benchmark results and task telemetry
 ├── generate_dataset.py               # Dataset generator producing 7 PDFs, BOM CSV, and cases
@@ -266,10 +281,12 @@ auditor-agent/
 ├── src/
 │   ├── __init__.py                   # Package exports
 │   ├── agent.py                      # SpecAuditorAgent implementation & while loop
+│   ├── rate_limiter.py               # Thread-safe 22 RPM rate limiter with burst & 429 protection
 │   ├── tools.py                      # list_documents, search_pdf, read_csv, python_calculator
 │   └── validator.py                  # Pydantic AuditResponse & validate_audit code-gate
 └── tests/
     ├── test_agent.py                 # Mock genai.Client offline self-correction tests
+    ├── test_code_integrity.py        # Automated zero-hardcoding, anti-leak & rate limiter tests
     ├── test_tools.py                 # Isolated calculator & document scanning tests
     └── test_validator.py             # Dataset-agnostic dynamic validation failure mode tests
 ```

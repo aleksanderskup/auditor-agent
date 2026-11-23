@@ -1,6 +1,6 @@
 """Agent module implementing the SpecAuditorAgent for industrial audits.
 
-Uses the official google-genai SDK, coordinates tools via an explicit while loop (max 8 steps),
+Uses the official google-genai SDK, coordinates tools via an explicit while loop (capped at 12 steps per GEMINI.md Rule 4),
 and incorporates code-gated validation with automatic self-correction.
 """
 
@@ -62,6 +62,7 @@ except ImportError:
 
     types = _FallbackTypes()  # type: ignore
 
+from src.rate_limiter import RateLimiter
 from src.tools import list_documents, python_calculator, read_csv, search_pdf
 from src.validator import AuditResponse, validate_audit
 
@@ -129,12 +130,26 @@ def _load_env_config() -> Dict[str, Any]:
             if cleaned and cleaned not in fallback_models:
                 fallback_models.append(cleaned)
 
-    # Max while loop steps (default: 15)
-    max_steps_raw = os.getenv("MAX_STEPS", env_vars.get("MAX_STEPS", "15")).strip()
+    # Max while loop steps (default: 12 per GEMINI.md Rule 4)
+    max_steps_raw = os.getenv("MAX_STEPS", env_vars.get("MAX_STEPS", "12")).strip()
     try:
         max_steps = int(max_steps_raw)
     except ValueError:
-        max_steps = 15
+        max_steps = 12
+
+    # Rate Limiter (default: 22.0 RPM for Gemini 3.5 Flash Lite)
+    rate_limit_rpm_raw = os.getenv("RATE_LIMIT_RPM", env_vars.get("RATE_LIMIT_RPM", "22.0")).strip()
+    try:
+        rate_limit_rpm = float(rate_limit_rpm_raw)
+    except ValueError:
+        rate_limit_rpm = 22.0
+
+    # API Request Timeout in seconds (prevents hanging indefinitely on stalled connections)
+    timeout_raw = os.getenv("API_TIMEOUT_SECONDS", env_vars.get("API_TIMEOUT_SECONDS", "45.0")).strip()
+    try:
+        api_timeout_seconds = float(timeout_raw)
+    except ValueError:
+        api_timeout_seconds = 45.0
 
     # Max gate self-correction retries (default: 2)
     max_gate_retries_raw = os.getenv("MAX_GATE_RETRIES", env_vars.get("MAX_GATE_RETRIES", "2")).strip()
@@ -166,30 +181,19 @@ def _load_env_config() -> Dict[str, Any]:
     # Build exponential backoff tuple: e.g. base=5, attempts=3 -> (5.0, 10.0, 20.0)
     retry_delays = tuple(api_retry_base_delay * (2 ** i) for i in range(api_retry_attempts))
 
-    # Evaluation settings
-    eval_delay_raw = os.getenv("EVAL_DELAY_SECONDS", env_vars.get("EVAL_DELAY_SECONDS", "3.0")).strip()
-    try:
-        eval_delay_seconds = float(eval_delay_raw)
-    except ValueError:
-        eval_delay_seconds = 3.0
-
-    eval_cases_path = os.getenv("EVAL_CASES_PATH", env_vars.get("EVAL_CASES_PATH", "data/eval_cases.json")).strip()
-    eval_results_path = os.getenv("EVAL_RESULTS_PATH", env_vars.get("EVAL_RESULTS_PATH", "eval_results.json")).strip()
-
     return {
         "api_key": api_key,
         "model_name": model_name,
         "fallback_models": fallback_models,
         "max_steps": max_steps,
+        "rate_limit_rpm": rate_limit_rpm,
+        "api_timeout_seconds": api_timeout_seconds,
         "max_gate_retries": max_gate_retries,
         "use_gate": use_gate,
         "docs_dir": docs_dir,
         "api_retry_attempts": api_retry_attempts,
         "api_retry_base_delay": api_retry_base_delay,
         "retry_delays": retry_delays,
-        "eval_delay_seconds": eval_delay_seconds,
-        "eval_cases_path": eval_cases_path,
-        "eval_results_path": eval_results_path,
     }
 
 
@@ -211,6 +215,8 @@ class SpecAuditorAgent:
         docs_dir: Optional[str] = None,
         max_steps: Optional[int] = None,
         max_gate_retries: Optional[int] = None,
+        rate_limiter: Optional[RateLimiter] = None,
+        api_timeout_seconds: Optional[float] = None,
     ) -> None:
         """Initializes the SpecAuditorAgent.
 
@@ -223,6 +229,7 @@ class SpecAuditorAgent:
             docs_dir: Target documents directory for verification (defaults to DOCS_DIR in .env).
             max_steps: Maximum reasoning and tool execution steps (defaults to MAX_STEPS in .env).
             max_gate_retries: Maximum self-correction retries (defaults to MAX_GATE_RETRIES in .env).
+            rate_limiter: Optional RateLimiter instance enforcing RPM constraints.
         """
         cfg = _load_env_config()
 
@@ -239,8 +246,18 @@ class SpecAuditorAgent:
         self.docs_dir = docs_dir or cfg["docs_dir"]
         self.max_steps = max_steps if max_steps is not None else cfg["max_steps"]
         self.max_gate_retries = max_gate_retries if max_gate_retries is not None else cfg["max_gate_retries"]
+        self.api_timeout_seconds = api_timeout_seconds if api_timeout_seconds is not None else cfg["api_timeout_seconds"]
 
         api_key = cfg["api_key"]
+        self.api_key = api_key
+
+        if rate_limiter is not None:
+            self.rate_limiter = rate_limiter
+        elif client is not None:
+            # Offline mock clients in unit tests bypass rate limiting
+            self.rate_limiter = RateLimiter(rpm=0.0, enabled=False)
+        else:
+            self.rate_limiter = RateLimiter(rpm=cfg["rate_limit_rpm"])
 
         if client is not None:
             self.client = client
@@ -252,7 +269,13 @@ class SpecAuditorAgent:
                 )
             if not api_key:
                 raise ValueError("GEMINI_API_KEY not found in environment or .env file.")
-            self.client = genai.Client(api_key=api_key)
+            # In google-genai types.HttpOptions, timeout is in milliseconds (e.g. 60.0s -> 60000ms)
+            timeout_ms = int(self.api_timeout_seconds * 1000.0) if self.api_timeout_seconds < 1000.0 else int(self.api_timeout_seconds)
+            http_opts = types.HttpOptions(timeout=timeout_ms) if hasattr(types, "HttpOptions") else None
+            if http_opts is not None:
+                self.client = genai.Client(api_key=api_key, http_options=http_opts)
+            else:
+                self.client = genai.Client(api_key=api_key)
 
         self.tools: List[Callable[..., str]] = [
             list_documents,
@@ -268,18 +291,40 @@ class SpecAuditorAgent:
         }
 
     def _is_transient_error(self, exc: Exception) -> bool:
-        """Determines if an API error is transient (429 RESOURCE_EXHAUSTED or 503 UNAVAILABLE)."""
+        """Determines if an API error is transient (429, 503, 504, 408, or network timeout)."""
         code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
-        if code in (429, 503):
+        if code in (429, 503, 504, 408):
             return True
         status = str(getattr(exc, "status", "")).upper()
-        if status in ("RESOURCE_EXHAUSTED", "UNAVAILABLE"):
+        if status in ("RESOURCE_EXHAUSTED", "UNAVAILABLE", "DEADLINE_EXCEEDED"):
             return True
         exc_str = str(exc).upper()
         return any(
             keyword in exc_str
-            for keyword in ("429", "503", "RESOURCE_EXHAUSTED", "UNAVAILABLE", "OVERLOADED")
+            for keyword in (
+                "429",
+                "503",
+                "504",
+                "408",
+                "RESOURCE_EXHAUSTED",
+                "UNAVAILABLE",
+                "OVERLOADED",
+                "TIMEOUT",
+                "TIMED OUT",
+                "DEADLINE_EXCEEDED",
+                "ETIMEDOUT",
+            )
         )
+
+    def _sanitize_error(self, exc: Exception) -> Exception:
+        """Sanitizes sensitive API keys and secrets from exceptions to prevent data leaks."""
+        if not getattr(self, "api_key", None) or len(self.api_key) < 8:
+            return exc
+        msg = str(exc).replace(self.api_key, "[REDACTED_API_KEY]")
+        try:
+            return type(exc)(msg)
+        except Exception:
+            return RuntimeError(msg)
 
     def _generate_content_with_retry(
         self,
@@ -301,6 +346,8 @@ class SpecAuditorAgent:
 
             for attempt in range(attempts + 1):
                 try:
+                    # Enforce 22 RPM rate limiting before every Gemini API call
+                    self.rate_limiter.acquire()
                     response = self.client.models.generate_content(
                         model=model,
                         contents=contents,
@@ -318,16 +365,17 @@ class SpecAuditorAgent:
                     if not self._is_transient_error(exc):
                         if has_next_model:
                             break
-                        raise exc
+                        raise self._sanitize_error(exc)
 
                     if attempt < attempts:
                         delay = self.retry_delays[attempt]
+                        self.rate_limiter.record_rate_limit(backoff_seconds=delay)
                         time.sleep(delay)
                     else:
                         break
 
         if last_error is not None:
-            raise last_error
+            raise self._sanitize_error(last_error)
         raise RuntimeError("Failed to generate content: unknown error.")
 
     def _parse_response(self, text: str) -> AuditResponse:

@@ -263,8 +263,8 @@ def validate_audit(
         superseding_doc_files = [p for p in all_doc_files if _is_superseding_file(p)]
 
         for doc in all_doc_files:
-            # If the agent consulted this document
-            if _file_was_inspected(called_tools, doc.name):
+            # If the agent consulted or cited this document
+            if _file_was_inspected(called_tools, doc.name) or (doc.name.lower() in str(response.source_doc or "").lower()):
                 # Check for dynamically associated superseding revisions in docs_dir
                 for sup_doc in superseding_doc_files:
                     if sup_doc.name != doc.name and _are_documents_associated(doc.name, sup_doc.name):
@@ -316,6 +316,14 @@ def validate_audit(
         resolved_file = docs_path / Path(cited_name).name
 
     if resolved_file is None:
+        if any(sep in cited_name.lower() for sep in (" and ", " & ", ",", ";")):
+            return (
+                False,
+                f"Code-Gated Validation Error [Page Citations]: "
+                f"'source_doc' contains multiple filenames ('{cited_name}'). "
+                f"You must cite the single exact document on disk (such as the superseding errata/ECN) "
+                f"that validates your final conclusion. {available_listing}.",
+            )
         return (
             False,
             f"Code-Gated Validation Error [Page Citations]: "
