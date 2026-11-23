@@ -63,7 +63,6 @@ SUPERSEDING_PATTERN = re.compile(
 )
 
 STOP_TOKENS: Set[str] = {
-    "01", "02", "03", "04", "05", "06", "07", "08", "09", "10",
     "pdf", "csv", "txt", "rev1", "rev2", "rev", "r1", "r2",
     "datasheet", "errata", "ecn", "doc", "standard", "specification",
     "amendment", "version", "v1", "v2", "the", "and", "for",
@@ -116,9 +115,12 @@ def _is_superseding_file(filepath: Path) -> bool:
 
 
 def _extract_meaningful_tokens(name: str) -> Set[str]:
-    """Tokenizes a filename or title into significant semantic identifiers."""
+    """Tokenizes a filename or title into significant semantic identifiers, ignoring pure digits."""
     raw_tokens = re.split(r"[_.\-\s]+", name.lower())
-    return {t for t in raw_tokens if t and t not in STOP_TOKENS and len(t) > 1}
+    return {
+        t for t in raw_tokens
+        if t and not t.isdigit() and t not in STOP_TOKENS and len(t) > 1
+    }
 
 
 def _are_documents_associated(base_name: str, superseding_name: str) -> bool:
@@ -130,11 +132,17 @@ def _are_documents_associated(base_name: str, superseding_name: str) -> bool:
 
 
 def _file_was_inspected(called_tools: List[Dict[str, Any]], filename: str) -> bool:
-    """Checks if a specific file was targeted or accessed in any tool call."""
+    """Checks if a specific file was targeted or accessed in file-reading tools (search_pdf, read_csv)."""
     fn_lower = filename.lower()
     fn_stem = Path(filename).stem.lower()
 
+    FILE_READING_TOOLS = {"search_pdf", "read_csv"}
+
     for call in called_tools:
+        tool_name = call.get("name") or call.get("tool") or ""
+        if tool_name not in FILE_READING_TOOLS:
+            continue
+
         args = call.get("args") or call.get("arguments") or {}
         if isinstance(args, dict):
             for val in args.values():
@@ -195,19 +203,58 @@ def validate_audit(
     docs_path = _resolve_docs_path(effective_docs_dir)
 
     # 1. Zero Mental Math rule
-    has_numbers = bool(re.search(r"\d", question))
+    has_numbers = bool(re.search(r"\d", question)) or (response.value is not None)
     if has_numbers:
-        has_calculator_call = any(
-            call.get("name") == "python_calculator" or call.get("tool") == "python_calculator"
-            for call in called_tools
-        )
-        if not has_calculator_call:
+        # Require at least one successful call to python_calculator
+        successful_calc_calls = [
+            call for call in called_tools
+            if (call.get("name") == "python_calculator" or call.get("tool") == "python_calculator")
+            and call.get("success", True)
+        ]
+        if not successful_calc_calls:
             return (
                 False,
                 "Code-Gated Validation Error [Zero Mental Math]: "
-                "The question contains numerical parameters, but 'python_calculator' was never called. "
+                "The question contains numerical parameters or a numerical value was produced, "
+                "but no successful call to 'python_calculator' was logged. "
                 "Per engineering rules, mental arithmetic in text is strictly forbidden. "
                 "You must execute all arithmetic operations and formula calculations via 'python_calculator'.",
+            )
+
+        # Check whether any successful call's output contains the calculated number (with tolerance)
+        # OR returned a non-empty result without error.
+        has_valid_output = False
+        for call in successful_calc_calls:
+            out_str = str(call.get("output", "")).strip()
+            if not out_str or any(out_str.startswith(err_pfx) for err_pfx in ("Error:", "Syntax Error:", "Runtime Error:")):
+                continue
+
+            if response.value is not None:
+                found_numbers = re.findall(r"[-+]?(?:\d*\.\d+|\d+)", out_str)
+                for num_str in found_numbers:
+                    try:
+                        val_f = float(num_str)
+                        if abs(val_f - float(response.value)) <= max(0.05, 0.02 * abs(float(response.value))):
+                            has_valid_output = True
+                            break
+                    except ValueError:
+                        pass
+                if has_valid_output:
+                    break
+                if not any(out_str.startswith(err_pfx) for err_pfx in ("Error", "Syntax Error", "Runtime Error")):
+                    has_valid_output = True
+                    break
+            else:
+                if not any(out_str.startswith(err_pfx) for err_pfx in ("Error", "Syntax Error", "Runtime Error")):
+                    has_valid_output = True
+                    break
+
+        if not has_valid_output:
+            return (
+                False,
+                "Code-Gated Validation Error [Zero Mental Math]: "
+                "'python_calculator' was called but failed or returned no valid mathematical output. "
+                "Ensure arithmetic expressions evaluate successfully without runtime errors.",
             )
 
     # 2. Dynamic Revision Awareness rule
@@ -245,9 +292,9 @@ def validate_audit(
         available_filenames = sorted([p.name for p in docs_path.iterdir() if p.is_file()])
 
     available_listing = (
-        f"Available documents in '{docs_dir}': {', '.join(available_filenames)}"
+        f"Available documents in '{effective_docs_dir}': {', '.join(available_filenames)}"
         if available_filenames
-        else f"No documents found in directory '{docs_dir}'"
+        else f"No documents found in directory '{effective_docs_dir}'"
     )
 
     if not response.source_doc or not str(response.source_doc).strip():
@@ -260,17 +307,19 @@ def validate_audit(
 
     # Verify physical file existence on disk
     cited_name = str(response.source_doc).strip()
-    file_exists_on_disk = (
-        os.path.isfile(cited_name)
-        or (docs_path.is_dir() and (docs_path / cited_name).is_file())
-        or (docs_path.is_dir() and (docs_path / Path(cited_name).name).is_file())
-    )
+    resolved_file: Optional[Path] = None
+    if os.path.isfile(cited_name):
+        resolved_file = Path(cited_name)
+    elif docs_path.is_dir() and (docs_path / cited_name).is_file():
+        resolved_file = docs_path / cited_name
+    elif docs_path.is_dir() and (docs_path / Path(cited_name).name).is_file():
+        resolved_file = docs_path / Path(cited_name).name
 
-    if not file_exists_on_disk:
+    if resolved_file is None:
         return (
             False,
             f"Code-Gated Validation Error [Page Citations]: "
-            f"Cited 'source_doc' ('{cited_name}') does not exist on disk in '{docs_dir}'. "
+            f"Cited 'source_doc' ('{cited_name}') does not exist on disk in '{effective_docs_dir}'. "
             f"{available_listing}.",
         )
 
@@ -281,5 +330,22 @@ def validate_audit(
             f"'page_number' must be an integer >= 1 (received: {response.page_number}). "
             f"Cite the 1-indexed page number of the verified source specification.",
         )
+
+    if resolved_file.name.lower().endswith(".pdf"):
+        try:
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", category=FutureWarning)
+                import fitz
+            with fitz.open(resolved_file) as doc:
+                total_pages = len(doc)
+                if response.page_number > total_pages:
+                    return (
+                        False,
+                        f"Code-Gated Validation Error [Page Citations]: "
+                        f"'page_number' ({response.page_number}) exceeds total page count ({total_pages}) "
+                        f"of cited document '{resolved_file.name}'.",
+                    )
+        except Exception:
+            pass
 
     return (True, "")

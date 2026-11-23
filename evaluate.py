@@ -22,8 +22,36 @@ if str(PROJECT_ROOT) not in sys.path:
 from src.agent import SpecAuditorAgent
 
 
+def _normalize_unit(unit_str: Optional[str]) -> str:
+    """Normalizes units for consistent comparison (e.g. mm² -> mm2, °C -> C)."""
+    if not unit_str:
+        return ""
+    norm = str(unit_str).strip().lower()
+    norm = norm.replace("²", "2").replace("³", "3")
+    norm = norm.replace("°c", "c").replace("deg c", "c").replace("celsius", "c")
+    norm = norm.replace("amperes", "a").replace("ampere", "a").replace("amps", "a").replace("amp", "a")
+    norm = norm.replace("watts", "w").replace("watt", "w")
+    norm = norm.replace("percent", "%")
+    norm = norm.replace("euros", "eur").replace("euro", "eur")
+    return norm.strip()
+
+
+def _parse_bool(val: Any) -> Optional[bool]:
+    """Safely parses boolean values from bool, int, or string."""
+    if val is None:
+        return None
+    if isinstance(val, bool):
+        return val
+    s = str(val).strip().lower()
+    if s in ("true", "1", "yes", "compliant"):
+        return True
+    if s in ("false", "0", "no", "non-compliant"):
+        return False
+    return None
+
+
 def check_case_correctness(case: Dict[str, Any], result: Optional[Dict[str, Any]]) -> Tuple[bool, str]:
-    """Evaluates whether the agent result matches expected values and compliance status."""
+    """Evaluates whether the agent result matches expected values, compliance, unit, and source doc."""
     if not result:
         return False, "No response or result returned by agent"
 
@@ -45,16 +73,30 @@ def check_case_correctness(case: Dict[str, Any], result: Optional[Dict[str, Any]
         except (ValueError, TypeError):
             return False, f"Non-numeric value returned: {actual_val}"
 
-    # 2. Check compliance status if expected
+    # 2. Check compliance status if expected (safely parse strings "true"/"false")
     if "expected_compliant" in case and case["expected_compliant"] is not None:
-        expected_comp = bool(case["expected_compliant"])
-        actual_comp = result.get("compliant")
+        expected_comp = _parse_bool(case["expected_compliant"])
+        actual_comp = _parse_bool(result.get("compliant"))
 
         if actual_comp is None:
             return False, f"Missing compliance status (expected {expected_comp})"
 
-        if bool(actual_comp) != expected_comp:
+        if actual_comp != expected_comp:
             return False, f"Compliance mismatch: got {actual_comp}, expected {expected_comp}"
+
+    # 3. Check unit with normalization if expected
+    if "unit" in case and case["unit"]:
+        expected_unit = _normalize_unit(case["unit"])
+        actual_unit = _normalize_unit(result.get("unit"))
+        if expected_unit and actual_unit and expected_unit != actual_unit:
+            return False, f"Unit mismatch: got '{result.get('unit')}', expected '{case['unit']}'"
+
+    # 4. Check source_doc if expected_source_doc is specified
+    if "expected_source_doc" in case and case["expected_source_doc"]:
+        exp_doc = Path(case["expected_source_doc"]).name.lower()
+        act_doc = Path(str(result.get("source_doc", ""))).name.lower()
+        if exp_doc not in act_doc:
+            return False, f"Source doc mismatch: got '{result.get('source_doc')}', expected '{case['expected_source_doc']}'"
 
     return True, "Correct"
 
@@ -94,6 +136,12 @@ def run_evaluation_suite(
             model_used = audit_output.get("model_used", agent.model_name)
 
             is_correct, reason = check_case_correctness(case, result_dict)
+            if use_gate:
+                gate_passed = bool(audit_output.get("gate_passed", False))
+                if not gate_passed:
+                    if is_correct:
+                        reason = "Rejected: Gate failed (gate_passed is False)"
+                    is_correct = False
 
             status_str = "PASSED" if is_correct else "FAILED"
             print(f"  Status: [{status_str}] in {elapsed:.2f}s | Tokens: {tokens} | Model: {model_used}")
@@ -201,7 +249,7 @@ def main() -> None:
     # Identify cases fixed by the gate
     fixed_cases = []
     for r_no, r_with in zip(results_no_gate, results_with_gate):
-        if (not r_no["is_correct"]) and r_with["is_correct"]:
+        if (not r_no["is_correct"]) and r_with["is_correct"] and r_with.get("gate_triggered"):
             fixed_cases.append(r_no["case_id"])
 
     # Print Comparison Table

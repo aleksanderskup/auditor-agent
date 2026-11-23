@@ -1,6 +1,7 @@
 """Unit tests for SpecAuditorAgent in src/agent.py using mock genai.Client.
 
-All tests run completely offline without making external network calls to Gemini.
+All tests run completely offline and verify tool execution logging, gate self-correction,
+and emergency step-limit synthesis.
 """
 
 from __future__ import annotations
@@ -108,16 +109,19 @@ class TestSpecAuditorAgentMock:
         # Assertions on gate behavior and self-correction
         assert audit_result["gate_triggered"] is True, "Gate should have triggered on Turn 1"
         assert audit_result["gate_passed"] is True, "Final result should pass gate after correction"
-        assert audit_result["gate_status"]["correction_attempts"] == 1, "Should record exactly 1 correction attempt"
+        assert audit_result["gate_status"]["correction_attempts"] == 1
         assert audit_result["result"]["value"] == 15.0
         assert audit_result["result"]["unit"] == "kW"
         assert audit_result["result"]["source_doc"] == "Motor_Spec.pdf"
         assert audit_result["result"]["page_number"] == 1
 
-        # Assert tool calls
+        # Assert tool call logging with success flag and output
         assert len(audit_result["called_tools"]) == 1
-        assert audit_result["called_tools"][0]["name"] == "python_calculator"
-        assert audit_result["called_tools"][0]["args"] == {"code": "10.0 + 5.0"}
+        logged_call = audit_result["called_tools"][0]
+        assert logged_call["name"] == "python_calculator"
+        assert logged_call["args"] == {"code": "10.0 + 5.0"}
+        assert logged_call["success"] is True
+        assert "15.0" in logged_call["output"]
 
     def test_direct_pass_without_gate_trigger(self, dummy_agent_docs: Path) -> None:
         """Verifies that an agent turn calling python_calculator first passes without gate trigger."""
@@ -170,3 +174,54 @@ class TestSpecAuditorAgentMock:
         assert audit_result["gate_passed"] is True
         assert audit_result["gate_status"]["correction_attempts"] == 0
         assert audit_result["result"]["value"] == 50.0
+
+    def test_step_limit_emergency_synthesis_validation(self, dummy_agent_docs: Path) -> None:
+        """Verifies that reaching max_steps triggers emergency synthesis and runs validate_audit on it."""
+        # Step 1: Model calls tool
+        fn_call = MagicMock()
+        fn_call.name = "search_pdf"
+        fn_call.args = {"filename": "Motor_Spec.pdf", "query": "Motor"}
+
+        resp1 = MagicMock()
+        resp1.function_calls = [fn_call]
+        resp1.text = None
+        resp1.candidates = [
+            MagicMock(
+                content=types.Content(
+                    role="model",
+                    parts=[types.Part.from_function_call(name=fn_call.name, args=fn_call.args)],
+                )
+            )
+        ]
+
+        # Step 2: Emergency synthesis after max_steps=1 reached; returns invalid JSON (no value for compliance)
+        resp2 = MagicMock()
+        resp2.function_calls = None
+        resp2.text = json.dumps({
+            "value": None,
+            "compliant": False,
+            "unit": "",
+            "source_doc": "Motor_Spec.pdf",
+            "page_number": 1,
+            "reasoning": "Emergency synthesis without numerical value",
+        })
+        resp2.candidates = [
+            MagicMock(content=types.Content(role="model", parts=[types.Part.from_text(text=resp2.text)]))
+        ]
+
+        mock_client = MagicMock()
+        mock_client.models.generate_content.side_effect = [resp1, resp2]
+
+        agent = SpecAuditorAgent(
+            model_name="mock-gemini-model",
+            client=mock_client,
+            use_gate=True,
+            docs_dir=str(dummy_agent_docs),
+            max_steps=1,
+        )
+
+        audit_result = agent.audit(question="Audit motor compliance.")
+
+        # Emergency response had compliant=False, value=None -> rejected by validate_audit
+        assert audit_result["gate_passed"] is False
+        assert "emergency_validation_error" in audit_result["gate_status"]

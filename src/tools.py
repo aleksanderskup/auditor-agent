@@ -20,14 +20,7 @@ import warnings
 # Suppress PyMuPDF deprecation warning if fitz is imported
 with warnings.catch_warnings():
     warnings.filterwarnings("ignore", category=FutureWarning, module="fitz")
-    try:
-        import fitz  # PyMuPDF
-    except ImportError:
-        # Fallback to local virtual environment site-packages if running under system python
-        _venv_site = Path(__file__).resolve().parent.parent / ".venv" / "lib" / "python3.13" / "site-packages"
-        if _venv_site.exists() and str(_venv_site) not in sys.path:
-            sys.path.insert(0, str(_venv_site))
-        import fitz  # PyMuPDF
+    import fitz  # PyMuPDF
 
 __all__: Final[List[str]] = [
     "list_documents",
@@ -35,6 +28,30 @@ __all__: Final[List[str]] = [
     "read_csv",
     "python_calculator",
 ]
+
+SAFE_BUILTINS: Final[dict[str, object]] = {
+    "abs": abs,
+    "round": round,
+    "min": min,
+    "max": max,
+    "sum": sum,
+    "len": len,
+    "float": float,
+    "int": int,
+    "bool": bool,
+    "str": str,
+    "list": list,
+    "tuple": tuple,
+    "dict": dict,
+    "set": set,
+    "range": range,
+    "enumerate": enumerate,
+    "zip": zip,
+    "print": print,
+    "True": True,
+    "False": False,
+    "None": None,
+}
 
 
 def _get_docs_directory() -> Path:
@@ -162,7 +179,7 @@ def search_pdf(filename: str, query: str) -> str:
     returns the complete content of all pages in the PDF.
 
     Args:
-        filename: Name or path of the PDF file (e.g., '01_VFD_Series_X200_Datasheet_Rev1.pdf').
+        filename: Name or path of the PDF file (e.g., 'datasheet.pdf').
         query: Case-insensitive search keyword/phrase, or 'ALL' to dump the entire document.
 
     Returns:
@@ -202,7 +219,7 @@ def read_csv(filename: str) -> str:
     Formats the header and all data rows with aligned columns for optimal LLM readability.
 
     Args:
-        filename: Name or path of the CSV file to inspect (e.g., '04_Cabinet_BOM_Line3.csv').
+        filename: Name or path of the CSV file to inspect (e.g., 'bom.csv').
 
     Returns:
         A cleanly formatted Markdown table containing all rows and columns,
@@ -287,7 +304,7 @@ def python_calculator(code: str) -> str:
     stdout_capture = io.StringIO()
     execution_scope: dict[str, object] = {
         "math": math,
-        "__builtins__": __builtins__,
+        "__builtins__": dict(SAFE_BUILTINS),
     }
 
     try:

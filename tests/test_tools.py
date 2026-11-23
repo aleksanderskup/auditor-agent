@@ -1,6 +1,7 @@
-"""Unit tests for deterministic tools in src/tools.py.
+"""Unit tests for deterministic engineering tools in src/tools.py.
 
-All tests run completely offline without calling any LLM API.
+All tests run completely offline and verify calculator isolation, sandbox security,
+and document listing/search.
 """
 
 from __future__ import annotations
@@ -25,13 +26,13 @@ class TestPythonCalculator:
         assert "4.63" in res2
 
         # Explicit print statement
-        res3 = python_calculator("total = 100 + 250\nprint(f'Total: {total}')")
-        assert "Total: 350" in res3
+        res3 = python_calculator("total = sum([100, 250, 50])\nprint(f'Total: {total}')")
+        assert "Total: 400" in res3
 
     def test_syntax_error(self) -> None:
         """Verifies that invalid syntax returns a helpful error string without crashing."""
         res = python_calculator("def broken_syntax(:\n    pass")
-        assert "Syntax Error" in res or "Error" in res
+        assert "SyntaxError" in res or "Error" in res
 
     def test_zero_division_error(self) -> None:
         """Verifies that division by zero returns a formatted runtime exception."""
@@ -40,14 +41,53 @@ class TestPythonCalculator:
 
     def test_no_variable_leak_between_calls(self) -> None:
         """Verifies that variables defined in one execution do not persist in subsequent calls."""
-        # Execution 1 defines a variable
         res1 = python_calculator("isolated_variable_xyz = 12345\nprint(isolated_variable_xyz)")
         assert "12345" in res1
 
-        # Execution 2 tries to access the variable from Execution 1
         res2 = python_calculator("print(isolated_variable_xyz)")
         assert "NameError" in res2
         assert "isolated_variable_xyz" in res2
+
+    def test_security_sandbox_restricted_builtins(self) -> None:
+        """Verifies that dangerous builtins (open, __import__, eval, exec) are strictly blocked."""
+        # open is blocked
+        res_open = python_calculator("f = open('/etc/passwd', 'r')")
+        assert "NameError" in res_open
+        assert "open" in res_open
+
+        # __import__ is blocked
+        res_import = python_calculator("__import__('os').system('ls')")
+        assert "NameError" in res_import
+        assert "__import__" in res_import
+
+        # eval is blocked
+        res_eval = python_calculator("eval('2 + 2')")
+        assert "NameError" in res_eval
+        assert "eval" in res_eval
+
+        # exec is blocked
+        res_exec = python_calculator("exec('x = 1')")
+        assert "NameError" in res_exec
+        assert "exec" in res_exec
+
+    def test_safe_math_builtins_accessible(self) -> None:
+        """Verifies that permitted safe builtins operate properly."""
+        code = (
+            "vals = [10.5, 2.3, 8.7, -4.0]\n"
+            "print('min:', min(vals))\n"
+            "print('max:', max(vals))\n"
+            "print('round:', round(sum(vals), 1))\n"
+            "print('abs:', abs(vals[-1]))\n"
+            "print('len:', len(vals))\n"
+            "print('range_len:', len(list(range(5))))"
+        )
+        res = python_calculator(code)
+        assert "min: -4.0" in res
+        assert "max: 10.5" in res
+        assert "round: 17.5" in res
+        assert "abs: 4.0" in res
+        assert "len: 4" in res
+        assert "range_len: 5" in res
 
 
 class TestDocumentTools:
@@ -57,7 +97,6 @@ class TestDocumentTools:
         self, tmp_path: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Verifies that list_documents flags errata files with [SUPERSEDING REVISION]."""
-        # Create a base PDF
         base_pdf_path = tmp_path / "Device_Specification_Rev1.pdf"
         doc1 = fitz.open()
         p1 = doc1.new_page()
@@ -66,7 +105,6 @@ class TestDocumentTools:
         doc1.save(str(base_pdf_path))
         doc1.close()
 
-        # Create an errata PDF with 'Errata' in the filename and header
         errata_pdf_path = tmp_path / "Device_Specification_Errata_Rev2.pdf"
         doc2 = fitz.open()
         p2 = doc2.new_page()
@@ -75,16 +113,12 @@ class TestDocumentTools:
         doc2.save(str(errata_pdf_path))
         doc2.close()
 
-        # Point DOCS_DIR to tmp_path
         monkeypatch.setenv("DOCS_DIR", str(tmp_path))
 
         docs_summary = list_documents()
 
-        # Base document should be listed without superseding flag
         assert "Device_Specification_Rev1.pdf" in docs_summary
         assert "Device_Specification_Rev1.pdf [SUPERSEDING REVISION]" not in docs_summary
-
-        # Errata document must have the [SUPERSEDING REVISION] flag attached
         assert "Device_Specification_Errata_Rev2.pdf [SUPERSEDING REVISION]" in docs_summary
         assert "CRITICAL ERRATA NOTICE" in docs_summary
 

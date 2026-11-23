@@ -415,8 +415,9 @@ class SpecAuditorAgent:
         }
 
         gate_triggered = False
-        gate_passed = True
+        gate_passed = False
         gate_attempts = 0
+        gate_status_extra: Dict[str, Any] = {}
         effective_max_corrections = max_retries if max_retries is not None else self.max_gate_retries
         effective_max_steps = max_steps if max_steps is not None else self.max_steps
 
@@ -470,14 +471,7 @@ class SpecAuditorAgent:
                     call_name = getattr(call, "name", "")
                     call_args = dict(getattr(call, "args", {}) or {})
 
-                    # Log tool call
-                    called_tools.append({
-                        "name": call_name,
-                        "tool": call_name,
-                        "args": call_args,
-                    })
-
-                    # Execute deterministic tool
+                    # Execute deterministic tool first
                     func = self.tool_map.get(call_name)
                     if func:
                         try:
@@ -486,6 +480,22 @@ class SpecAuditorAgent:
                             output_str = f"Error executing '{call_name}': {type(exc).__name__}: {exc}"
                     else:
                         output_str = f"Error: Tool '{call_name}' not found."
+
+                    out_str_clean = str(output_str).strip()
+                    is_success = not (
+                        out_str_clean.startswith("Error")
+                        or out_str_clean.startswith("Syntax Error")
+                        or out_str_clean.startswith("Runtime Error")
+                    )
+
+                    # Log tool call AFTER execution with output and success flag
+                    called_tools.append({
+                        "name": call_name,
+                        "tool": call_name,
+                        "args": call_args,
+                        "output": output_str,
+                        "success": is_success,
+                    })
 
                     tool_response_parts.append(
                         types.Part.from_function_response(
@@ -589,10 +599,38 @@ class SpecAuditorAgent:
                     contents=contents,
                     config=config,
                 )
+                if hasattr(response, "usage_metadata") and response.usage_metadata:
+                    token_usage["prompt_tokens"] += (
+                        getattr(response.usage_metadata, "prompt_token_count", 0) or 0
+                    )
+                    token_usage["candidates_tokens"] += (
+                        getattr(response.usage_metadata, "candidates_token_count", 0) or 0
+                    )
+                    token_usage["total_tokens"] += (
+                        getattr(response.usage_metadata, "total_token_count", 0) or 0
+                    )
+
                 raw_text = getattr(response, "text", "") or ""
                 final_audit_response = self._parse_response(raw_text)
-            except Exception:
-                pass
+            except Exception as exc:
+                gate_status_extra["emergency_synthesis_error"] = f"{type(exc).__name__}: {exc}"
+
+            # If emergency response was obtained, validate it against gate
+            if final_audit_response is not None:
+                if self.use_gate:
+                    is_valid, validation_err = validate_audit(
+                        final_audit_response, question, called_tools, docs_dir=self.docs_dir
+                    )
+                    if is_valid:
+                        gate_passed = True
+                    else:
+                        gate_triggered = True
+                        gate_passed = False
+                        gate_status_extra["emergency_validation_error"] = validation_err
+                else:
+                    gate_passed = True
+            else:
+                gate_passed = False
 
         execution_time = time.perf_counter() - start_time
 
@@ -609,6 +647,7 @@ class SpecAuditorAgent:
                 "triggered": gate_triggered,
                 "passed": gate_passed,
                 "correction_attempts": gate_attempts,
+                **gate_status_extra,
             },
             "called_tools": called_tools,
             "execution_time": round(execution_time, 3),

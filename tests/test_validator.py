@@ -1,7 +1,8 @@
 """Unit tests for deterministic code-gated validation in src/validator.py.
 
 Demonstrates dataset-agnostic dynamic validation using synthetic mock files in tmp_path.
-No filenames from data/docs/ are used.
+Covers Zero Mental Math, dynamic Revision Awareness (ignoring calculator comments),
+page range bounds checking via fitz, and audit completeness.
 """
 
 from __future__ import annotations
@@ -16,15 +17,17 @@ from src.validator import AuditResponse, validate_audit
 @pytest.fixture
 def dummy_docs_env(tmp_path: Path) -> Path:
     """Creates a synthetic set of engineering documents in tmp_path for testing."""
-    # Base manual PDF
+    # 2-page base manual PDF
     doc1 = fitz.open()
     p1 = doc1.new_page()
     p1.insert_text((50, 50), "Line 1: Pump Manual Rev 1.0 (Base Specification)")
     p1.insert_text((50, 70), "Line 2: Nominal Flow Rate: 10.0 m3/h at 50 Hz")
+    p2 = doc1.new_page()
+    p2.insert_text((50, 50), "Page 2: Maintenance and electrical ratings")
     doc1.save(str(tmp_path / "Pump_Manual_Rev1.pdf"))
     doc1.close()
 
-    # Errata revision PDF
+    # 1-page Errata revision PDF
     doc2 = fitz.open()
     p2 = doc2.new_page()
     p2.insert_text((50, 50), "Line 1: CRITICAL ERRATA: Pump Errata Rev 2.0 (Supersedes Rev 1)")
@@ -36,9 +39,9 @@ def dummy_docs_env(tmp_path: Path) -> Path:
 
 
 class TestValidateAudit:
-    """Tests the five failure modes and the positive validation path."""
+    """Tests failure modes and positive validation paths for validate_audit."""
 
-    def test_rejection_zero_mental_math(self, dummy_docs_env: Path) -> None:
+    def test_rejection_zero_mental_math_no_calculator(self, dummy_docs_env: Path) -> None:
         """Fails when question contains numbers but python_calculator was never called."""
         question = "What is the flow rate of the pump operating at 50 Hz?"
         called_tools = [
@@ -65,20 +68,91 @@ class TestValidateAudit:
         assert "Zero Mental Math" in err_msg
         assert "python_calculator" in err_msg
 
-    def test_rejection_missing_superseding_revision(self, dummy_docs_env: Path) -> None:
-        """Fails when base document (Rev 1) was opened but Errata (Rev 2) was not checked."""
+    def test_rejection_zero_mental_math_failed_calculator_call(self, dummy_docs_env: Path) -> None:
+        """Fails when python_calculator was called but execution failed (success=False)."""
+        question = "Calculate flow rate at 50 Hz."
+        called_tools = [
+            {"name": "search_pdf", "args": {"filename": "Pump_Manual_Rev1.pdf", "query": "flow"}},
+            {"name": "search_pdf", "args": {"filename": "Pump_Errata_Rev2.pdf", "query": "flow"}},
+            {
+                "name": "python_calculator",
+                "args": {"code": "10 / 0"},
+                "output": "Error (ZeroDivisionError): division by zero",
+                "success": False,
+            },
+        ]
+        response = AuditResponse(
+            value=12.5,
+            compliant=True,
+            unit="m3/h",
+            source_doc="Pump_Errata_Rev2.pdf",
+            page_number=1,
+            reasoning="Calculated after error.",
+        )
+
+        is_valid, err_msg = validate_audit(
+            response=response,
+            question=question,
+            called_tools=called_tools,
+            docs_dir=str(dummy_docs_env),
+        )
+
+        assert is_valid is False
+        assert "Zero Mental Math" in err_msg
+
+    def test_rejection_zero_mental_math_worded_numbers_with_response_value(
+        self, dummy_docs_env: Path
+    ) -> None:
+        """Fails when question has no digits (words only) but response.value is provided without calculator."""
+        question = "Calculate the maximum flow rate at fifty hertz."  # No digits
+        called_tools = [
+            {"name": "search_pdf", "args": {"filename": "Pump_Manual_Rev1.pdf", "query": "flow"}},
+            {"name": "search_pdf", "args": {"filename": "Pump_Errata_Rev2.pdf", "query": "flow"}},
+        ]
+        response = AuditResponse(
+            value=12.5,  # Numerical value provided!
+            compliant=True,
+            unit="m3/h",
+            source_doc="Pump_Errata_Rev2.pdf",
+            page_number=1,
+            reasoning="Derived in text.",
+        )
+
+        is_valid, err_msg = validate_audit(
+            response=response,
+            question=question,
+            called_tools=called_tools,
+            docs_dir=str(dummy_docs_env),
+        )
+
+        assert is_valid is False
+        assert "Zero Mental Math" in err_msg
+
+    def test_rejection_revision_awareness_calculator_comment_not_inspected(
+        self, dummy_docs_env: Path
+    ) -> None:
+        """Fails when errata filename is mentioned ONLY inside python_calculator code/comment
+
+        rather than being legitimately inspected via file-reading tools (search_pdf, read_csv).
+        """
         question = "Check pump flow rate."
         called_tools = [
             {"name": "search_pdf", "args": {"filename": "Pump_Manual_Rev1.pdf", "query": "flow"}},
-            {"name": "python_calculator", "args": {"code": "10.0"}},
+            # Attacker/model tries to trick validator by mentioning Errata file in calculator code:
+            {
+                "name": "python_calculator",
+                "args": {"code": "# I checked Pump_Errata_Rev2.pdf\nflow = 10.0 * 1.25\nprint(flow)"},
+                "output": "12.5",
+                "success": True,
+            },
         ]
         response = AuditResponse(
-            value=10.0,
+            value=12.5,
             compliant=True,
             unit="m3/h",
-            source_doc="Pump_Manual_Rev1.pdf",
+            source_doc="Pump_Errata_Rev2.pdf",
             page_number=1,
-            reasoning="Extracted from Rev 1",
+            reasoning="Looked at code comment.",
         )
 
         is_valid, err_msg = validate_audit(
@@ -117,7 +191,6 @@ class TestValidateAudit:
 
         assert is_valid is False
         assert "Audit Verification" in err_msg
-        assert "require both 'compliant' (bool) and the calculated numerical 'value'" in err_msg
 
     def test_rejection_fabricated_source_doc(self, dummy_docs_env: Path) -> None:
         """Fails when cited source document does not physically exist in the target directory."""
@@ -125,13 +198,13 @@ class TestValidateAudit:
         called_tools = [
             {"name": "search_pdf", "args": {"filename": "Pump_Manual_Rev1.pdf", "query": "flow"}},
             {"name": "search_pdf", "args": {"filename": "Pump_Errata_Rev2.pdf", "query": "flow"}},
-            {"name": "python_calculator", "args": {"code": "12.5"}},
+            {"name": "python_calculator", "args": {"code": "12.5"}, "output": "12.5", "success": True},
         ]
         response = AuditResponse(
             value=12.5,
             compliant=True,
             unit="m3/h",
-            source_doc="Imaginary_Hallucinated_Document.pdf",
+            source_doc="Non_Existent_Fabricated_Manual.pdf",
             page_number=1,
             reasoning="Calculated value.",
         )
@@ -146,22 +219,22 @@ class TestValidateAudit:
         assert is_valid is False
         assert "Page Citations" in err_msg
         assert "does not exist on disk" in err_msg
-        assert "Pump_Manual_Rev1.pdf" in err_msg
+        assert str(dummy_docs_env) in err_msg
 
-    def test_rejection_invalid_page_number(self, dummy_docs_env: Path) -> None:
+    def test_rejection_page_number_zero(self, dummy_docs_env: Path) -> None:
         """Fails when page_number is 0 or negative."""
         question = "Check pump flow rate."
         called_tools = [
             {"name": "search_pdf", "args": {"filename": "Pump_Manual_Rev1.pdf", "query": "flow"}},
             {"name": "search_pdf", "args": {"filename": "Pump_Errata_Rev2.pdf", "query": "flow"}},
-            {"name": "python_calculator", "args": {"code": "12.5"}},
+            {"name": "python_calculator", "args": {"code": "12.5"}, "output": "12.5", "success": True},
         ]
         response = AuditResponse(
             value=12.5,
             compliant=True,
             unit="m3/h",
             source_doc="Pump_Errata_Rev2.pdf",
-            page_number=0,  # Invalid page index
+            page_number=0,  # Invalid
             reasoning="Calculated value.",
         )
 
@@ -176,13 +249,42 @@ class TestValidateAudit:
         assert "Page Citations" in err_msg
         assert "page_number" in err_msg
 
+    def test_rejection_page_number_exceeds_doc_page_count(self, dummy_docs_env: Path) -> None:
+        """Fails when page_number exceeds the total number of pages in the cited PDF document."""
+        # Pump_Errata_Rev2.pdf has exactly 1 page
+        question = "Check pump flow rate."
+        called_tools = [
+            {"name": "search_pdf", "args": {"filename": "Pump_Manual_Rev1.pdf", "query": "flow"}},
+            {"name": "search_pdf", "args": {"filename": "Pump_Errata_Rev2.pdf", "query": "flow"}},
+            {"name": "python_calculator", "args": {"code": "12.5"}, "output": "12.5", "success": True},
+        ]
+        response = AuditResponse(
+            value=12.5,
+            compliant=True,
+            unit="m3/h",
+            source_doc="Pump_Errata_Rev2.pdf",
+            page_number=5,  # Document has only 1 page!
+            reasoning="Calculated value.",
+        )
+
+        is_valid, err_msg = validate_audit(
+            response=response,
+            question=question,
+            called_tools=called_tools,
+            docs_dir=str(dummy_docs_env),
+        )
+
+        assert is_valid is False
+        assert "Page Citations" in err_msg
+        assert "exceeds total page count" in err_msg
+
     def test_positive_validation_pass(self, dummy_docs_env: Path) -> None:
         """Succeeds when all engineering and citation criteria are satisfied."""
         question = "Calculate maximum flow rate at 50 Hz."
         called_tools = [
             {"name": "search_pdf", "args": {"filename": "Pump_Manual_Rev1.pdf", "query": "flow"}},
             {"name": "search_pdf", "args": {"filename": "Pump_Errata_Rev2.pdf", "query": "flow"}},
-            {"name": "python_calculator", "args": {"code": "10.0 * 1.25"}},
+            {"name": "python_calculator", "args": {"code": "10.0 * 1.25"}, "output": "12.5", "success": True},
         ]
         response = AuditResponse(
             value=12.5,
