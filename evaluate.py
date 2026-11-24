@@ -7,6 +7,7 @@ Compares accuracy, self-correction impact, execution time, and token consumption
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 from pathlib import Path
@@ -201,24 +202,59 @@ def run_evaluation_suite(
 
 
 def main() -> None:
-    cases_path_str = os.getenv("EVAL_CASES_PATH", "data/eval_cases.json").strip()
-    cases_file = Path(cases_path_str)
+    parser = argparse.ArgumentParser(description="Evaluate SpecAuditorAgent on industrial audit cases.")
+    parser.add_argument(
+        "--docs-dir",
+        type=str,
+        default=os.getenv("DOCS_DIR", "data/docs"),
+        help="Directory containing documentation files (default: data/docs or DOCS_DIR env)",
+    )
+    parser.add_argument(
+        "--cases",
+        type=str,
+        default=os.getenv("EVAL_CASES_PATH", "data/eval_cases.json"),
+        help="Path to evaluation cases JSON file (default: data/eval_cases.json or EVAL_CASES_PATH env)",
+    )
+    parser.add_argument(
+        "--delay",
+        type=float,
+        default=float(os.getenv("EVAL_DELAY_SECONDS", "1.0")),
+        help="Delay between tasks in seconds (default: 1.0 or EVAL_DELAY_SECONDS env)",
+    )
+    parser.add_argument(
+        "--output",
+        type=str,
+        default=os.getenv("EVAL_RESULTS_PATH", "eval_results.json"),
+        help="Path to save evaluation results JSON (default: eval_results.json or EVAL_RESULTS_PATH env)",
+    )
+    args = parser.parse_args()
+
+    docs_dir = Path(args.docs_dir)
+    if not docs_dir.is_dir():
+        docs_dir = PROJECT_ROOT / args.docs_dir
+    if not docs_dir.is_dir():
+        print(f"Error: Documents directory not found at {docs_dir}")
+        sys.exit(1)
+
+    os.environ["DOCS_DIR"] = str(docs_dir.resolve())
+
+    cases_file = Path(args.cases)
     if not cases_file.is_file():
-        cases_file = PROJECT_ROOT / cases_path_str
+        cases_file = PROJECT_ROOT / args.cases
 
     if not cases_file.is_file():
         print(f"Error: Cases file not found at {cases_file}")
         sys.exit(1)
 
-    eval_delay = float(os.getenv("EVAL_DELAY_SECONDS", "1.0"))
+    eval_delay = args.delay
 
     with cases_file.open("r", encoding="utf-8") as f:
         cases: List[Dict[str, Any]] = json.load(f)
 
-    print(f"Loaded {len(cases)} audit cases from {cases_file.name} (delay: {eval_delay}s).")
+    print(f"Loaded {len(cases)} audit cases from {cases_file.name} (docs_dir: {docs_dir.name}, delay: {eval_delay}s).")
 
     # Run 1: Without Code-Gate
-    agent_no_gate = SpecAuditorAgent(use_gate=False)
+    agent_no_gate = SpecAuditorAgent(use_gate=False, docs_dir=str(docs_dir.resolve()))
     print(f"Agent Model Config from .env: Primary='{agent_no_gate.model_name}', Fallbacks={agent_no_gate.fallback_models}, max_steps={agent_no_gate.max_steps}")
     results_no_gate = run_evaluation_suite(cases, use_gate=False, agent=agent_no_gate, delay_between_tasks=eval_delay)
 
@@ -227,7 +263,7 @@ def main() -> None:
     time.sleep(5.0)
 
     # Run 2: With Code-Gate
-    agent_with_gate = SpecAuditorAgent(use_gate=True)
+    agent_with_gate = SpecAuditorAgent(use_gate=True, docs_dir=str(docs_dir.resolve()))
     results_with_gate = run_evaluation_suite(cases, use_gate=True, agent=agent_with_gate, delay_between_tasks=eval_delay)
 
     # Aggregate Statistics
@@ -312,10 +348,9 @@ def main() -> None:
         ],
     }
 
-    results_path_str = os.getenv("EVAL_RESULTS_PATH", "eval_results.json").strip()
-    results_file = Path(results_path_str)
+    results_file = Path(args.output)
     if not results_file.is_absolute():
-        results_file = PROJECT_ROOT / results_path_str
+        results_file = PROJECT_ROOT / args.output
 
     with results_file.open("w", encoding="utf-8") as f:
         json.dump(output_data, f, indent=2, ensure_ascii=False)

@@ -12,7 +12,10 @@ from unittest.mock import MagicMock
 import fitz
 import pytest
 
-from google.genai import types
+try:
+    from google.genai import types
+except (ImportError, Exception):
+    from src.agent import types
 from src.agent import SpecAuditorAgent
 
 

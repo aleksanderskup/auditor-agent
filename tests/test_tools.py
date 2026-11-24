@@ -9,7 +9,7 @@ from __future__ import annotations
 import fitz
 import pytest
 
-from src.tools import list_documents, python_calculator, search_pdf
+from src.tools import list_documents, python_calculator, read_csv, read_excel_bom, search_pdf
 
 
 class TestPythonCalculator:
@@ -69,6 +69,28 @@ class TestPythonCalculator:
         res_exec = python_calculator("exec('x = 1')")
         assert "NameError" in res_exec
         assert "exec" in res_exec
+
+    def test_security_sandbox_ast_restrictions(self) -> None:
+        """Verifies that import statements, excessive exponentiation, and oversize code are blocked."""
+        # import statements blocked
+        res_import = python_calculator("import os\nprint(os.getcwd())")
+        assert "SafetyRestriction" in res_import
+        assert "'import' statements are restricted" in res_import
+
+        res_from_import = python_calculator("from sys import exit\nexit(0)")
+        assert "SafetyRestriction" in res_from_import
+        assert "'import' statements are restricted" in res_from_import
+
+        # Large exponentiation blocked to prevent CPU resource exhaustion
+        res_pow = python_calculator("x = 2 ** 50000")
+        assert "SafetyRestriction" in res_pow
+        assert "Exponent too large" in res_pow
+
+        # Code length cap
+        long_code = "# comment\n" * 1500 + "x = 1"
+        res_len = python_calculator(long_code)
+        assert "SafetyRestriction" in res_len
+        assert "exceeds maximum limit" in res_len
 
     def test_safe_math_builtins_accessible(self) -> None:
         """Verifies that permitted safe builtins operate properly."""
@@ -141,3 +163,105 @@ class TestDocumentTools:
 
         missing_result = search_pdf(query="NonExistentKeyword", filename="Thermal_Standard.pdf")
         assert "No matches found" in missing_result
+
+    def test_read_excel_bom(
+        self, tmp_path: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Verifies read_excel_bom reads Excel .xlsx spreadsheets into Markdown tables."""
+        import zipfile
+        excel_path = tmp_path / "Cabinet_BOM.xlsx"
+
+        rows = [
+            ["Item", "Designation", "Part_Number", "Rating_A"],
+            ["1", "Feeder_1", "VFD_Drive_X", "45.0"],
+            ["2", "Feeder_2", "Motor_Breaker_Y", "63.0"],
+        ]
+
+        # Generate minimal valid xlsx
+        with zipfile.ZipFile(excel_path, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr(
+                "[Content_Types].xml",
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                '<Default Extension="xml" ContentType="application/xml"/>'
+                '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+                '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+                '<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>'
+                '</Types>',
+            )
+            zf.writestr(
+                "_rels/.rels",
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+                '</Relationships>',
+            )
+            zf.writestr(
+                "xl/_rels/workbook.xml.rels",
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+                '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>'
+                '</Relationships>',
+            )
+            zf.writestr(
+                "xl/workbook.xml",
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+                '<sheets><sheet name="Line_BOM" sheetId="1" r:id="rId1"/></sheets></workbook>',
+            )
+            shared_strings = []
+            ss_map = {}
+            sheet_rows = []
+            for r_idx, row in enumerate(rows, start=1):
+                cell_strs = []
+                for c_idx, val in enumerate(row, start=1):
+                    col_letter = chr(ord("A") + c_idx - 1)
+                    ref = f"{col_letter}{r_idx}"
+                    sval = str(val)
+                    if sval not in ss_map:
+                        ss_map[sval] = len(shared_strings)
+                        shared_strings.append(sval)
+                    s_idx = ss_map[sval]
+                    cell_strs.append(f'<c r="{ref}" t="s"><v>{s_idx}</v></c>')
+                sheet_rows.append(f'<row r="{r_idx}">{" ".join(cell_strs)}</row>')
+
+            sst_xml = (
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                f'<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="{len(shared_strings)}">'
+                + "".join(f"<si><t>{s}</t></si>" for s in shared_strings)
+                + "</sst>"
+            )
+            zf.writestr("xl/sharedStrings.xml", sst_xml)
+
+            sheet_xml = (
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+                + "".join(sheet_rows)
+                + "</sheetData></worksheet>"
+            )
+            zf.writestr("xl/worksheets/sheet1.xml", sheet_xml)
+
+        monkeypatch.setenv("DOCS_DIR", str(tmp_path))
+
+        # Test default sheet loading
+        table_output = read_excel_bom(filename="Cabinet_BOM.xlsx")
+        assert "| Item" in table_output
+        assert "Designation" in table_output
+        assert "Feeder_1" in table_output
+        assert "63.0" in table_output
+
+        # Test explicit sheet name loading
+        table_output_sheet = read_excel_bom(filename="Cabinet_BOM.xlsx", sheet_name="Line_BOM")
+        assert "| Item" in table_output_sheet
+        assert "Line_BOM" in table_output_sheet
+
+        # Test non-existent sheet error
+        missing_sheet = read_excel_bom(filename="Cabinet_BOM.xlsx", sheet_name="NoSuchSheet")
+        assert "Error: Sheet 'NoSuchSheet' not found" in missing_sheet
+        assert "Line_BOM" in missing_sheet
+
+        # Test missing file
+        missing_file = read_excel_bom(filename="NonExistent.xlsx")
+        assert "Error: Excel file 'NonExistent.xlsx' not found" in missing_file

@@ -136,7 +136,7 @@ def _file_was_inspected(called_tools: List[Dict[str, Any]], filename: str) -> bo
     fn_lower = filename.lower()
     fn_stem = Path(filename).stem.lower()
 
-    FILE_READING_TOOLS = {"search_pdf", "read_csv"}
+    FILE_READING_TOOLS = {"search_pdf", "read_csv", "read_excel_bom"}
 
     for call in called_tools:
         tool_name = call.get("name") or call.get("tool") or ""

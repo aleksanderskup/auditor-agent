@@ -1,0 +1,62 @@
+[
+  {
+    "id": "TASK-REAL-01",
+    "category": "carrier_frequency_selection",
+    "question": "In the Yaskawa GA500 Supplemental Technical Manual (EZZ023995<1>), what is the maximum carrier frequency setting (in kHz) of parameter C6-02 when operating in PM Advanced Open Loop Vector control (AOLV/PM, A1-02 = 6) for software version PRG: 01013 or later?",
+    "expected_value": 12.0,
+    "unit": "kHz",
+    "tolerance": 0.1,
+    "expected_source_doc": "ga500.pdf",
+    "trap_note": "Software PRG: 01012 or earlier specifies 4.0 kHz (C6-02 = 2); PRG: 01013 or later specifies 12.0 kHz (C6-02 = 6)."
+  },
+  {
+    "id": "TASK-REAL-02",
+    "category": "no_load_voltage_calculation",
+    "question": "In the Yaskawa GA500 Supplemental Technical Manual, for software version PRG: 01013 or later on drive model 4010, the default setting of parameter T1-13 (No-load voltage) is updated to T1-03 * 0.90. If the motor rated voltage T1-03 is 400 V, calculate the default value of T1-13 in Volts.",
+    "expected_value": 360.0,
+    "unit": "V",
+    "tolerance": 0.5,
+    "expected_source_doc": "ga500.pdf",
+    "trap_note": "PRG 01012 or earlier used T1-03 * 0.85 (340 V); PRG 01013 or later for models 4005 to 4060 uses T1-03 * 0.90 -> 400 * 0.90 = 360.0 V."
+  },
+  {
+    "id": "TASK-REAL-03",
+    "category": "ferrule_terminal_dimension",
+    "question": "According to the corrected ferrule terminal sizes table in the Yaskawa GA500 Supplemental Technical Manual (Section 5), what is the corrected stripped insertion pin length L1 (in mm) for wire gauge 0.5 mm2 (AWG 20) with ferrule model AI 0.5-6 WH?",
+    "expected_value": 6.0,
+    "unit": "mm",
+    "tolerance": 0.1,
+    "expected_source_doc": "ga500.pdf",
+    "trap_note": "The previous manual mistakenly specified L1 = 8.0 mm (model AI 0.5-8 WH); the correction specifies L1 = 6.0 mm for AI 0.5-6 WH."
+  },
+  {
+    "id": "TASK-REAL-04",
+    "category": "ambient_temperature_derating",
+    "question": "According to the Schneider Electric Electrical Installation Guide 2018 (Fig. G12 / IEC 60364-5-52 table B.52.14), what is the ambient air temperature correction factor k1 to apply to current-carrying capacities for cables with PVC insulation operating at an ambient air temperature of 45 °C?",
+    "expected_value": 0.79,
+    "unit": "",
+    "tolerance": 0.01,
+    "expected_source_doc": "Electrical Installation Guide 2018.pdf",
+    "trap_note": "Fig. G12 p. 236: PVC insulation at 45 °C ambient air temperature has correction factor k1 = 0.79."
+  },
+  {
+    "id": "TASK-REAL-05",
+    "category": "cable_ampacity_rating",
+    "question": "According to Fig. G20 (IEC 60364-5-52 table B.52.4) in the Schneider Electric Electrical Installation Guide 2018, what is the admissible current-carrying capacity Iz (in Amperes) for three loaded copper conductors with PVC insulation installed using Method B2 (conduit in trunking), with a nominal cross-sectional area of 25 mm2 at 30 °C ambient temperature?",
+    "expected_value": 80.0,
+    "unit": "A",
+    "tolerance": 0.5,
+    "expected_source_doc": "Electrical Installation Guide 2018.pdf",
+    "trap_note": "Fig. G20 p. 240: Copper, PVC, 3 loaded conductors, Method B2 at 25 mm2 gives 80 A (Method B1 is 89 A, Method C is 96 A)."
+  },
+  {
+    "id": "TASK-REAL-06",
+    "category": "statutory_voltage_drop_limit",
+    "question": "According to Fig. G27 (IEC 60364-5-52 table G.52.1) in the Schneider Electric Electrical Installation Guide 2018, what is the statutory maximum allowable percentage voltage drop between the origin of an installation and any load point for low voltage installations supplied directly from a public LV distribution system for 'Other uses (heating and power)'?",
+    "expected_value": 5.0,
+    "unit": "%",
+    "tolerance": 0.1,
+    "expected_source_doc": "Electrical Installation Guide 2018.pdf",
+    "trap_note": "Fig. G27 p. 245: Lighting circuits allow 3%, whereas 'Other uses (heating and power)' allows 5% for supplies directly from public LV distribution systems."
+  }
+]

@@ -22,7 +22,7 @@ except Exception:
 try:
     from google import genai
     from google.genai import types
-except ImportError:
+except (ImportError, Exception):
     genai = None  # type: ignore
 
     class _FallbackPart:
@@ -37,6 +37,13 @@ except ImportError:
         @classmethod
         def from_function_response(cls, name: str, response: Dict[str, Any]) -> _FallbackPart:
             return cls(function_response={"name": name, "response": response})
+
+        @classmethod
+        def from_function_call(cls, name: str, args: Dict[str, Any]) -> _FallbackPart:
+            part = cls()
+            from unittest.mock import MagicMock
+            part.function_call = MagicMock(name=name, args=args)
+            return part
 
     class _FallbackContent:
         def __init__(self, role: str, parts: List[Any]) -> None:
@@ -63,12 +70,12 @@ except ImportError:
     types = _FallbackTypes()  # type: ignore
 
 from src.rate_limiter import RateLimiter
-from src.tools import list_documents, python_calculator, read_csv, search_pdf
+from src.tools import list_documents, python_calculator, read_csv, read_excel_bom, search_pdf
 from src.validator import AuditResponse, validate_audit
 
 SYSTEM_INSTRUCTION = """You are an Industrial Specification & BOM Auditor agent.
 Your mission is to perform strict, deterministic engineering audits of industrial datasheets,
-errata, electrical standards, and BOM CSV files.
+errata, electrical standards, and BOM CSV/Excel files.
 
 CRITICAL ENGINEERING RULES:
 1. ZERO MENTAL MATH: You must NEVER calculate numbers or formulas mentally in text.
@@ -244,6 +251,8 @@ class SpecAuditorAgent:
         self.use_gate = use_gate if use_gate is not None else cfg["use_gate"]
         self.retry_delays = retry_delays if retry_delays is not None else cfg["retry_delays"]
         self.docs_dir = docs_dir or cfg["docs_dir"]
+        if self.docs_dir:
+            os.environ["DOCS_DIR"] = self.docs_dir
         self.max_steps = max_steps if max_steps is not None else cfg["max_steps"]
         self.max_gate_retries = max_gate_retries if max_gate_retries is not None else cfg["max_gate_retries"]
         self.api_timeout_seconds = api_timeout_seconds if api_timeout_seconds is not None else cfg["api_timeout_seconds"]
@@ -281,12 +290,14 @@ class SpecAuditorAgent:
             list_documents,
             search_pdf,
             read_csv,
+            read_excel_bom,
             python_calculator,
         ]
         self.tool_map: Dict[str, Callable[..., str]] = {
             "list_documents": list_documents,
             "search_pdf": search_pdf,
             "read_csv": read_csv,
+            "read_excel_bom": read_excel_bom,
             "python_calculator": python_calculator,
         }
 
@@ -429,6 +440,125 @@ class SpecAuditorAgent:
 
         return AuditResponse(**data)
 
+    def _record_token_usage(self, response: Any, token_usage: Dict[str, int]) -> None:
+        """Accumulates token counts from model response usage metadata."""
+        if hasattr(response, "usage_metadata") and response.usage_metadata:
+            token_usage["prompt_tokens"] += (
+                getattr(response.usage_metadata, "prompt_token_count", 0) or 0
+            )
+            token_usage["candidates_tokens"] += (
+                getattr(response.usage_metadata, "candidates_token_count", 0) or 0
+            )
+            token_usage["total_tokens"] += (
+                getattr(response.usage_metadata, "total_token_count", 0) or 0
+            )
+
+    def _dispatch_function_calls(
+        self,
+        function_calls: List[Any],
+        called_tools: List[Dict[str, Any]],
+    ) -> List[Any]:
+        """Executes requested tool calls deterministically and records execution telemetry."""
+        tool_response_parts: List[Any] = []
+        for call in function_calls:
+            call_name = getattr(call, "name", "")
+            call_args = dict(getattr(call, "args", {}) or {})
+
+            # Execute deterministic tool
+            func = self.tool_map.get(call_name)
+            if func:
+                try:
+                    output_str = func(**call_args)
+                except Exception as exc:
+                    output_str = f"Error executing '{call_name}': {type(exc).__name__}: {exc}"
+            else:
+                output_str = f"Error: Tool '{call_name}' not found."
+
+            out_str_clean = str(output_str).strip()
+            is_success = not (
+                out_str_clean.startswith("Error")
+                or out_str_clean.startswith("Syntax Error")
+                or out_str_clean.startswith("Runtime Error")
+            )
+
+            # Log tool call AFTER execution with output and success flag
+            called_tools.append({
+                "name": call_name,
+                "tool": call_name,
+                "args": call_args,
+                "output": output_str,
+                "success": is_success,
+            })
+
+            tool_response_parts.append(
+                types.Part.from_function_response(
+                    name=call_name,
+                    response={"result": str(output_str)},
+                )
+            )
+        return tool_response_parts
+
+    def _validate_response_with_gate(
+        self,
+        audit_response: AuditResponse,
+        question: str,
+        called_tools: List[Dict[str, Any]],
+    ) -> tuple[bool, str]:
+        """Validates AuditResponse against deterministic code-gated engineering rules."""
+        if not self.use_gate:
+            return True, ""
+        return validate_audit(audit_response, question, called_tools, docs_dir=self.docs_dir)
+
+    def _perform_emergency_synthesis(
+        self,
+        contents: List[Any],
+        config: Any,
+        question: str,
+        called_tools: List[Dict[str, Any]],
+        token_usage: Dict[str, int],
+    ) -> tuple[Optional[AuditResponse], bool, bool, str, Dict[str, Any]]:
+        """Handles emergency synthesis when the while loop reaches max_steps."""
+        gate_status_extra: Dict[str, Any] = {}
+        contents.append(
+            types.Content(
+                role="user",
+                parts=[
+                    types.Part.from_text(
+                        text="Step limit reached. Please synthesize all gathered data and output your final response strictly as a JSON object matching the AuditResponse schema."
+                    )
+                ],
+            )
+        )
+        final_resp: Optional[AuditResponse] = None
+        gate_passed = False
+        gate_triggered = False
+        last_used_model = self.model_name
+
+        try:
+            resp, last_used_model = self._generate_content_with_retry(
+                contents=contents,
+                config=config,
+            )
+            self._record_token_usage(resp, token_usage)
+            raw_text = getattr(resp, "text", "") or ""
+            final_resp = self._parse_response(raw_text)
+        except Exception as exc:
+            gate_status_extra["emergency_synthesis_error"] = f"{type(exc).__name__}: {exc}"
+
+        if final_resp is not None:
+            if self.use_gate:
+                is_valid, validation_err = self._validate_response_with_gate(final_resp, question, called_tools)
+                if is_valid:
+                    gate_passed = True
+                else:
+                    gate_triggered = True
+                    gate_passed = False
+                    gate_status_extra["emergency_validation_error"] = validation_err
+            else:
+                gate_passed = True
+
+        return final_resp, gate_passed, gate_triggered, last_used_model, gate_status_extra
+
     def audit(
         self,
         question: str,
@@ -481,15 +611,15 @@ class SpecAuditorAgent:
         final_audit_response: Optional[AuditResponse] = None
         last_used_model = self.model_name
 
+        config = types.GenerateContentConfig(
+            system_instruction=SYSTEM_INSTRUCTION,
+            tools=self.tools,
+            automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+            temperature=0.0,
+        )
+
         while step < effective_max_steps:
             step += 1
-
-            config = types.GenerateContentConfig(
-                system_instruction=SYSTEM_INSTRUCTION,
-                tools=self.tools,
-                automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
-                temperature=0.0,
-            )
 
             response, last_used_model = self._generate_content_with_retry(
                 contents=contents,
@@ -497,62 +627,15 @@ class SpecAuditorAgent:
             )
 
             # Accumulate token metrics
-            if hasattr(response, "usage_metadata") and response.usage_metadata:
-                token_usage["prompt_tokens"] += (
-                    getattr(response.usage_metadata, "prompt_token_count", 0) or 0
-                )
-                token_usage["candidates_tokens"] += (
-                    getattr(response.usage_metadata, "candidates_token_count", 0) or 0
-                )
-                token_usage["total_tokens"] += (
-                    getattr(response.usage_metadata, "total_token_count", 0) or 0
-                )
+            self._record_token_usage(response, token_usage)
 
             # Case A: Model requested tool/function calls
             if hasattr(response, "function_calls") and response.function_calls:
-                # Append candidate message with function call to conversation history
                 if response.candidates and response.candidates[0].content:
                     contents.append(response.candidates[0].content)
 
-                tool_response_parts: List[Any] = []
-                for call in response.function_calls:
-                    call_name = getattr(call, "name", "")
-                    call_args = dict(getattr(call, "args", {}) or {})
+                tool_response_parts = self._dispatch_function_calls(response.function_calls, called_tools)
 
-                    # Execute deterministic tool first
-                    func = self.tool_map.get(call_name)
-                    if func:
-                        try:
-                            output_str = func(**call_args)
-                        except Exception as exc:
-                            output_str = f"Error executing '{call_name}': {type(exc).__name__}: {exc}"
-                    else:
-                        output_str = f"Error: Tool '{call_name}' not found."
-
-                    out_str_clean = str(output_str).strip()
-                    is_success = not (
-                        out_str_clean.startswith("Error")
-                        or out_str_clean.startswith("Syntax Error")
-                        or out_str_clean.startswith("Runtime Error")
-                    )
-
-                    # Log tool call AFTER execution with output and success flag
-                    called_tools.append({
-                        "name": call_name,
-                        "tool": call_name,
-                        "args": call_args,
-                        "output": output_str,
-                        "success": is_success,
-                    })
-
-                    tool_response_parts.append(
-                        types.Part.from_function_response(
-                            name=call_name,
-                            response={"result": str(output_str)},
-                        )
-                    )
-
-                # Append function responses as user turn
                 contents.append(
                     types.Content(
                         role="user",
@@ -596,8 +679,8 @@ class SpecAuditorAgent:
 
             # If gate is enabled, validate against engineering rules
             if self.use_gate:
-                is_valid, validation_err = validate_audit(
-                    final_audit_response, question, called_tools, docs_dir=self.docs_dir
+                is_valid, validation_err = self._validate_response_with_gate(
+                    final_audit_response, question, called_tools
                 )
                 if is_valid:
                     gate_passed = True
@@ -624,64 +707,29 @@ class SpecAuditorAgent:
                         )
                         continue
                     else:
-                        # Reached maximum correction attempts
                         break
             else:
                 gate_passed = True
                 break
 
         if final_audit_response is None:
-            # Step limit reached while calling tools; prompt model for immediate JSON synthesis
-            contents.append(
-                types.Content(
-                    role="user",
-                    parts=[
-                        types.Part.from_text(
-                            text="Step limit reached. Please synthesize all gathered data and output your final response strictly as a JSON object matching the AuditResponse schema."
-                        )
-                    ],
-                )
+            # Step limit reached while calling tools; execute emergency synthesis
+            (
+                final_audit_response,
+                gate_passed,
+                gate_triggered,
+                last_used_model,
+                emerg_extra,
+            ) = self._perform_emergency_synthesis(
+                contents=contents,
+                config=config,
+                question=question,
+                called_tools=called_tools,
+                token_usage=token_usage,
             )
-            try:
-                response, last_used_model = self._generate_content_with_retry(
-                    contents=contents,
-                    config=config,
-                )
-                if hasattr(response, "usage_metadata") and response.usage_metadata:
-                    token_usage["prompt_tokens"] += (
-                        getattr(response.usage_metadata, "prompt_token_count", 0) or 0
-                    )
-                    token_usage["candidates_tokens"] += (
-                        getattr(response.usage_metadata, "candidates_token_count", 0) or 0
-                    )
-                    token_usage["total_tokens"] += (
-                        getattr(response.usage_metadata, "total_token_count", 0) or 0
-                    )
-
-                raw_text = getattr(response, "text", "") or ""
-                final_audit_response = self._parse_response(raw_text)
-            except Exception as exc:
-                gate_status_extra["emergency_synthesis_error"] = f"{type(exc).__name__}: {exc}"
-
-            # If emergency response was obtained, validate it against gate
-            if final_audit_response is not None:
-                if self.use_gate:
-                    is_valid, validation_err = validate_audit(
-                        final_audit_response, question, called_tools, docs_dir=self.docs_dir
-                    )
-                    if is_valid:
-                        gate_passed = True
-                    else:
-                        gate_triggered = True
-                        gate_passed = False
-                        gate_status_extra["emergency_validation_error"] = validation_err
-                else:
-                    gate_passed = True
-            else:
-                gate_passed = False
+            gate_status_extra.update(emerg_extra)
 
         execution_time = time.perf_counter() - start_time
-
         result_dict = final_audit_response.model_dump() if final_audit_response else None
 
         return {
