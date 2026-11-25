@@ -92,8 +92,13 @@ def check_case_correctness(case: Dict[str, Any], result: Optional[Dict[str, Any]
         if expected_unit and actual_unit and expected_unit != actual_unit:
             return False, f"Unit mismatch: got '{result.get('unit')}', expected '{case['unit']}'"
 
-    # 4. Check source_doc if expected_source_doc is specified
-    if "expected_source_doc" in case and case["expected_source_doc"]:
+    # 4. Check source_doc if expected_source_docs (list) or expected_source_doc (str) is specified
+    if "expected_source_docs" in case and case["expected_source_docs"]:
+        allowed = [Path(d).name.lower() for d in case["expected_source_docs"]]
+        act_doc = Path(str(result.get("source_doc", ""))).name.lower()
+        if not any(exp in act_doc for exp in allowed):
+            return False, f"Source doc mismatch: got '{result.get('source_doc')}', expected one of {case['expected_source_docs']}"
+    elif "expected_source_doc" in case and case["expected_source_doc"]:
         exp_doc = Path(case["expected_source_doc"]).name.lower()
         act_doc = Path(str(result.get("source_doc", ""))).name.lower()
         if exp_doc not in act_doc:

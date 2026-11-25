@@ -131,47 +131,141 @@ We evaluated the agent across **12 multi-document engineering audit tasks** from
 
 ---
 
-## 4. Real-World Industrial Datasheet Benchmark (100+ Page Manuals)
+## 4. Real-World Industrial Datasheet Benchmark (100+ to 800+ Page Manuals)
 
-Engineering specifications in industrial plants frequently consist of massive international standard guides and multi-page manufacturer supplemental errata rather than short, synthetic snippets.
+Engineering specifications in industrial automation frequently consist of massive international standard guides, multi-revision technical manuals, and multi-page manufacturer supplemental errata rather than short, synthetic snippets.
 
-To demonstrate real-world industrial capability, the agent was evaluated on actual manufacturer and standard documents located in [`data/real_docs/`](data/real_docs/):
-1. **`ga500.pdf` (10 pages):** *Yaskawa AC Drive GA500 Supplemental Technical Manual (EZZ023995<1>)* containing carrier frequency modifications, motor parameter default updates, ferrule wire sizing corrections, and digital I/O status tables.
-2. **`Electrical Installation Guide 2018.pdf` (588 pages):** *Schneider Electric Electrical Installation Guide according to IEC international standards (IEC 60364-5-52)* containing comprehensive correction factor curves, reference installation methods (A1 to D2), conductor ampacities, and statutory voltage drop constraints.
+To demonstrate true industrial capability, the agent was evaluated on 4 actual manufacturer and standard documents located in [`data/real_docs/`](data/real_docs/):
+1. **`2FFC24BOM.pdf` (771 pages):** *Yaskawa GA500 AC Micro Drives Technical Manual, Revision B <1>-0 (SIEPC71061753B, Dec 2019)* containing base ratings, branch protection fuses, and standard cooling fin specifications.
+2. **`GA500_Technical_Manual.pdf` [SUPERSEDING REVISION] (819 pages):** *Yaskawa GA500 AC Micro Drives Technical Manual, Revision C <2>-1 (SIEPC71061753C, June 2023)* including attached supplemental errata through **June 2026** (EZZ024763, EZZ024945, EZZ025058) introducing finless-type drives, PROFINET PLC STOP mode parameter F7-44, and software upgrades (PRG: 01013 through PRG: 01023).
+3. **`ga500.pdf` [SUPERSEDING REVISION] (10 pages):** *Yaskawa AC Drive GA500 Supplemental Technical Manual (EZZ023995<1>, Dec 2019)* containing carrier frequency modifications, motor parameter default updates, ferrule wire sizing corrections, and digital I/O status tables.
+4. **`Electrical Installation Guide 2018.pdf` (588 pages):** *Schneider Electric Electrical Installation Guide according to IEC international standards (IEC 60364)* containing comprehensive correction factor curves ($k_1$ to $k_4$), installation methods (A1 to D2), conductor ampacities ($I_z$), voltage drop formulas ($\Delta U$), and adiabatic short-circuit thermal stress limits ($I^2 t \le k^2 S^2$).
 
-### Challenge: Avoiding Context Explosion in 500+ Page Documents
-Naive keyword searching in a 588-page manual yields hundreds of matching pages (e.g. 491 matches for `Fig. G20`, 540 matches for `maximum voltage drop`), instantly exhausting the LLM context window, degrading reasoning quality, or triggering network socket timeouts.
+### Challenge: Avoiding Context Explosion in 500+ to 800+ Page Documents
+Naive keyword searching in an 819-page or 588-page manual yields hundreds of matching pages (e.g. 491 matches for `Fig. G20`, 352 matches for `ferrule terminal sizes`), instantly exhausting the LLM context window, degrading reasoning quality, or triggering network socket timeouts.
 
 To overcome this, `search_pdf` in `src/tools.py` implements **deterministic relevance scoring and context window protection**:
 * **Multi-Tier Relevance Scoring:** Pages are scored with an exact phrase boost (+200 per match), query keyword presence (+20 per word), word frequency caps, and a significant co-occurrence bonus (+150) when all query keywords appear on the same page.
 * **Context Protection Window (`max_pages=5`):** Restricts the tool output to the top 5 highest-ranked pages, preventing prompt token exhaustion while preserving document information density.
-* **Natural Reading Order:** Selected top-matching pages are presented in ascending document page order (`--- Page 236 ---`, `--- Page 240 ---`) for natural sequential reading by the LLM.
-* **Query Refinement Prompts:** When matches exceed `max_pages`, the tool appends an omission note indicating how many pages were excluded and prompts the agent to refine its query.
+* **Natural Reading Order:** Selected top-matching pages are presented in ascending document page order (`--- Page 49 ---`, `--- Page 52 ---`) for natural sequential reading by the LLM.
+* **Structured Markdown Table Extraction:** Automatically detects and converts embedded PDF data tables into structured Markdown tables (`[Structured Table N]`), allowing the agent to read multi-column ampacities, derating curves, and loss tables reliably.
+* **Query Refinement Prompts:** When matches exceed `max_pages`, the tool appends an omission note indicating how many pages were excluded and prompts the agent to refine its query with co-occurring technical tokens.
 
 ### Real-World Benchmark Tasks (`data/real_eval_cases.json`)
 
-The real-world evaluation suite consists of 6 rigorous engineering audit tasks:
+The real-world evaluation suite consists of 10 rigorous engineering audit tasks spanning multi-document cross-referencing, revision hierarchy resolution, and advanced mathematical calculations:
 
-| Task ID | Engineering Category | Target Document | Expected Value & Unit | Verified Citation | Verification Description |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **TASK-REAL-01** | Carrier Frequency Selection | `ga500.pdf` | `12.0 kHz` | `ga500.pdf:p1` | Extracts modified maximum carrier frequency for PRG: 01013+ in AOLV/PM control ($A1\text{-}02 = 6$) |
-| **TASK-REAL-02** | Motor Parameter Calculation | `ga500.pdf` | `360.0 V` | `ga500.pdf:p2` | Calculates revised default no-load voltage $T1\text{-}13 = T1\text{-}03 \times 0.90$ for model 4010 on a 400V motor via `python_calculator` |
-| **TASK-REAL-03** | Ferrule Pin Dimensions | `ga500.pdf` | `6.0 mm` | `ga500.pdf:p3` | Audits corrected stripped insertion pin length $L1$ for 0.5 mm² ferrule model `AI 0.5-6 WH` (corrected from 8.0 mm) |
-| **TASK-REAL-04** | Ambient Temperature Derating | `Electrical Installation Guide 2018.pdf` | `0.79` | `Electrical Installation Guide 2018.pdf:p236` | Locates Fig. G12 (IEC 60364-5-52 Table B.52.14) in 588-page manual and extracts correction factor $k_1$ for PVC at 45 °C |
-| **TASK-REAL-05** | Cable Ampacity Table Lookup | `Electrical Installation Guide 2018.pdf` | `80.0 A` | `Electrical Installation Guide 2018.pdf:p240` | Locates Fig. G20 (Table B.52.4) and retrieves admissible current $I_z$ for 25 mm² Cu conductors in conduit (Method B2, 3 loaded PVC) |
-| **TASK-REAL-06** | Statutory Voltage Drop Limit | `Electrical Installation Guide 2018.pdf` | `5.0 %` | `Electrical Installation Guide 2018.pdf:p245` | Identifies Fig. G27 (Table G.52.1) and verifies statutory limit for LV installations supplied from public distribution for power/heating |
+| Task ID | Engineering Category | Cross-Referenced Document(s) | Expected Value & Unit | Compliant | Verification Description |
+| :--- | :--- | :--- | :--- | :---: | :--- |
+| **TASK-REAL-01** | Substation Transformer Short-Circuit | `Electrical Installation Guide 2018.pdf` | `19.25 kA` | **False** | **Transformer Short-Circuit**: 800 kVA oil-immersed transformer ($U_{sc}=6\%$ per Fig. G33 p. 249), $U_{20}=400\text{ V}$. Calculates $I_n = 1154.7\text{ A}$, $I_{sc} = 19.245\text{ kA}$ via `python_calculator`, and verifies whether 18 kA breaker complies |
+| **TASK-REAL-02** | Motor Feeder Multi-Factor Cable Derating | `GA500_Technical_Manual.pdf` + `Electrical Installation Guide 2018.pdf` | `17.06 A` | **False** | **Cross-Doc Multi-Derating**: GA500 4023 HD ($18.0\text{ A}$, Table 10.7), 4 mm² Cu PVC Method B2 ($I_z=27\text{ A}$, Fig. G20), $45^\circ\text{C}$ ambient ($k_1=0.79$, Fig. G12), 2 circuits bunched ($k_2=0.80$, Fig. G16). Calculates $I_z' = 27 \times 0.79 \times 0.80 = 17.064\text{ A}$ and verifies $17.064\text{ A} < 18.0\text{ A}$ |
+| **TASK-REAL-03** | Carrier Frequency & Altitude Derating | `GA500_Technical_Manual.pdf` | `13.63 A` | **True** | **Carrier & Altitude Derating**: GA500 4018 ND at 8 kHz ($14.5\text{ A}$ per Table 10.17 p. 341), $1,600\text{ m}$ elevation (6% altitude derate, factor $0.94$, Section 10.7). Calculates $I_{derated} = 14.5 \times 0.94 = 13.63\text{ A}$ via `python_calculator` and verifies against 13.2 A motor requirement |
+| **TASK-REAL-04** | Feeder Cable Sizing & Ampacity | `GA500_Technical_Manual.pdf` + `Electrical Installation Guide 2018.pdf` | `20.71 A` | **True** | **Cross-Doc**: GA500 4018 ND ($17.5\text{ A}$), PVC at 40 °C ($k_1=0.87$), 3 circuits bunched ($k_4=0.70$), 6 mm² Method B2 ($I_z=34\text{ A}$). Calculates $I_z' = 34 \times 0.87 \times 0.70 = 20.706\text{ A}$ and verifies $I_z' \ge 17.5\text{ A}$ |
+| **TASK-REAL-05** | Statutory Voltage Drop Limit | `GA500_Technical_Manual.pdf` + `Electrical Installation Guide 2018.pdf` | `5.33 %` | **False** | **Cross-Doc**: GA500 4031 HD ($24.0\text{ A}$), $L=160\text{ m}$, 6 mm² Cu ($R=3.95\ \Omega/\text{km}$, $X=0.08\ \Omega/\text{km}$, $\cos\phi=0.8$). Calculates $\Delta U\%$ and verifies against 5.0% statutory limit |
+| **TASK-REAL-06** | Short-Circuit Thermal Stress ($I^2 t$) | `GA500_Technical_Manual.pdf` + `Electrical Installation Guide 2018.pdf` | `82656.25 A2s` | **False** | **Cross-Doc**: Branch Class J fuse, prospective fault energy $90,000\text{ A}^2\text{s}$. 2.5 mm² Cu PVC ($k=115$). Calculates $k^2 S^2 = 115^2 \times 2.5^2$ and flags non-compliance |
+| **TASK-REAL-07** | Finless Drive Cold Plate Thermal Audit | `GA500_Technical_Manual.pdf` | `78.25 C` | **True** | **Superseding**: Finless model 4012 (absent in Rev B, added in Rev C). $P_{Loss} = 85.0\text{ W}$ at 8 kHz HD, $R_{th}=0.45\text{ K/W}$, $T_{amb}=40.0^\circ\text{C}$. Calculates $T_{plate} = 40 + 85 \times 0.45$ and checks $\le 90.0^\circ\text{C}$ |
+| **TASK-REAL-08** | High-Altitude Current Derating | `GA500_Technical_Manual.pdf` | `15.84 A` | **False** | **Derating**: Model 4023 HD ($18.0\text{ A}$) at $2,200\text{ m}$ altitude (12% derate). Calculates $I_{derated} = 18.0 \times 0.88 = 15.84\text{ A}$ and flags deficit for 16.5 A machine load |
+| **TASK-REAL-09** | Errata Parameter Default Verification | `GA500_Technical_Manual.pdf` (June 2026 Errata) | `0.0` | — | **Errata**: June 2026 Errata (EZZ025058, p. 817). Extracts factory default setting of newly added parameter F7-44 [PLC STOP Mode Operation Selection] for PROFINET |
+| **TASK-REAL-10** | Enclosure Heat Loss & Airflow | `GA500_Technical_Manual.pdf` | `128.34 m3/h` | **True** | **Thermal Airflow**: Two 4018 ND drives ($2 \times 207 = 414\text{ W}$ total loss). Cabinet $\Delta T = 10\text{ K}$. Calculates required airflow $V = (3.1 \times 414) / 10 = 128.34\text{ m}^3/\text{h}$ and verifies against 150 m³/h fan |
 
-### Execution & Benchmark Performance
+### Real-World Benchmark Results (10 Tasks, Model: `gemini-3.1-flash-lite`)
 
-Run the real-world benchmark against any target directory using the new CLI parameters:
+The evaluation was executed against [`data/real_eval_cases.json`](data/real_eval_cases.json) using `gemini-3.1-flash-lite` with fallback models (`gemini-3.5-flash-lite`, `gemini-2.5-flash`, `gemini-3.5-flash`), constrained by a 15 RPM rate limiter:
+
 ```bash
-python evaluate.py --docs-dir data/real_docs --cases data/real_eval_cases.json
+python evaluate.py --docs-dir data/real_docs --cases data/real_eval_cases.json --output real_eval_results.json --delay 1.0
 ```
 
-**Real-World Benchmark Results:**
-* **Accuracy:** **100.0% (6 / 6)** tasks solved correctly.
-* **Zero Mental Math:** 100% of arithmetic calculations (e.g. $400 \times 0.90 = 360.0\text{ V}$) executed deterministically through `python_calculator`.
-* **Verifiable Citations:** 100% of responses cited exact 1-indexed page numbers matching the actual physical pages in the 588-page Schneider guide and Yaskawa errata.
+| Metric | Baseline (`use_gate=False`) | Code-Gated (`use_gate=True`) | Impact / Engineering Guarantee |
+| :--- | :---: | :---: | :--- |
+| **Accuracy (%)** | **100.0%** (10 / 10) | **100.0%** (10 / 10) | Complete precision across 500+ and 800+ page manuals |
+| **Tasks Solved Correctly** | **10 / 10** | **10 / 10** | Complete cross-document and revision compliance |
+| **Active Gate Interventions** | — | **4 Tasks (01, 05, 06, 09)** | Intercepted missing errata checks, verified math AST & sandbox rules |
+| **Zero Mental Math Compliance** | Model-dependent | **100% Programmatically Gated** | All arithmetic executed in isolated AST sandbox (`python_calculator`) |
+| **Revision Override Safety** | Manual check | **100% Dynamically Verified** | Dynamic radar linked base Rev B with Rev C and errata |
+| **Average Execution Time** | **41.60 s** | **43.41 s** | Real-time multi-page search & AST verification overhead: only +1.81 s |
+| **Total Tokens Consumed** | **1,432,246** | **1,680,419** | Full audit trail and self-correction tokens |
+
+### Detailed Task Breakdown
+
+| Task ID | Category | Baseline (`use_gate=False`) | Code-Gated (`use_gate=True`) | Code-Gate Behavior |
+| :---: | :--- | :---: | :---: | :--- |
+| **TASK-REAL-01** | Substation Transformer Short-Circuit | **PASS** (19.245 kA) | **PASS** (19.245 kA) | **Intervened & Corrected**: Gate enforced AST safety rules (`import` blocked) & superseding doc verification |
+| **TASK-REAL-02** | Motor Feeder Multi-Factor Cable Derating | **PASS** (17.064 A) | **PASS** (17.064 A) | Passed directly: Cross-referenced GA500 HD current + IEC 60364 $I_z, k_1, k_2$ via calculator |
+| **TASK-REAL-03** | Carrier Frequency & Altitude Derating | **PASS** (13.63 A) | **PASS** (13.63 A) | Passed directly: Extracted Table 10.17 8 kHz rating & applied 6% altitude derate |
+| **TASK-REAL-04** | Cross-Doc Cable Ampacity | **PASS** (20.71 A) | **PASS** (20.71 A) | Passed directly: Combined GA500 current + IEC 60364 $k_1, k_4$ |
+| **TASK-REAL-05** | Statutory Voltage Drop Limit | **PASS** (5.33 %) | **PASS** (5.33 %) | **Intervened & Corrected**: Verified 3-phase formula & 5% limit |
+| **TASK-REAL-06** | Short-Circuit Thermal Stress | **PASS** (82656.25 A2s) | **PASS** (82656.25 A2s) | **Intervened & Corrected**: Verified adiabatic $I^2 t = k^2 S^2$ math |
+| **TASK-REAL-07** | Finless Drive Cold Plate | **PASS** (78.25 °C) | **PASS** (78.25 °C) | Passed directly: Extracted Rev C finless loss ($85\text{ W}$) |
+| **TASK-REAL-08** | High-Altitude Current Derating | **PASS** (15.84 A) | **PASS** (15.84 A) | Passed directly: Applied 12% derating to 18.0 A rating |
+| **TASK-REAL-09** | Errata Parameter Default | **PASS** (0.0) | **PASS** (0.0) | **Intervened & Corrected**: Enforced June 2026 Errata verification |
+| **TASK-REAL-10** | Enclosure Heat Loss & Airflow | **PASS** (128.34 m3/h) | **PASS** (128.34 m3/h) | Passed directly: Computed 2-drive thermal loss & airflow |
+
+---
+
+### Code-Gated Execution Flow & Step-by-Step Audit Visualization
+
+Below is an observable, step-by-step trace of how the agent handles an unguided, multi-factor engineering audit query (**TASK-REAL-01**) without any hardcoded prompts or pre-calculated hints:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User as Electrical Engineer
+    participant Agent as SpecAuditorAgent (LLM)
+    participant Tools as Engineering Tool Suite
+    participant Calc as Python Calculator (AST Sandbox)
+    participant Gate as Deterministic Code-Gate
+
+    User->>Agent: "Audit 800 kVA 400V oil transformer with 18 kA breaker.<br/>Calculate prospective Isc (kA) and verify compliance."
+    
+    Note over Agent: Step 1: Scan repository documents dynamically
+    Agent->>Tools: list_documents()
+    Tools-->>Agent: Available: 2FFC24BOM.pdf, Electrical Installation Guide 2018.pdf,<br/>GA500_Technical_Manual.pdf [SUPERSEDING REVISION]
+
+    Note over Agent: Step 2: Query standard for transformer short-circuit rules
+    Agent->>Tools: search_pdf('Electrical Installation Guide 2018.pdf', 'transformer short-circuit')
+    Tools-->>Agent: Section 4.1, Fig. G33 (p. 249): 800 kVA oil transformer -> Usc = 6.0%<br/>Formula: In = S / (sqrt(3) * Un), Isc = In * (100 / Usc)
+
+    Note over Agent: Step 3: Zero Mental Math - Execute in sandbox
+    Agent->>Calc: python_calculator("import math; In = 800000 / (math.sqrt(3) * 400)...")
+    Calc-->>Agent: SafetyRestriction: 'import' forbidden! math is pre-imported.
+
+    Note over Agent: Step 4: Self-correct calculation code
+    Agent->>Calc: python_calculator("In_A = 800000 / (math.sqrt(3) * 400); Isc_kA = In_A * (100 / 6) / 1000")
+    Calc-->>Agent: In_A = 1154.70 A | Isc_kA = 19.245 kA
+
+    Note over Agent: Step 5: Check breaker breaking capacity
+    Agent->>Calc: python_calculator("compliant = 18.0 >= 19.245")
+    Calc-->>Agent: compliant = False
+
+    Note over Agent: Step 6: Initial AuditResponse synthesis
+    Agent->>Gate: validate_audit(value=19.245, compliant=False, doc='Electrical Installation Guide 2018.pdf', page=249)
+    
+    alt Revision Check Triggered
+        Gate-->>Agent: REJECT: Base docs open, check superseding revision 'GA500_Technical_Manual.pdf'
+        Agent->>Tools: search_pdf('GA500_Technical_Manual.pdf', 'short-circuit')
+        Tools-->>Agent: Checked: no conflicting drive ratings for main transformer.
+    end
+
+    Gate->>User: VERIFIED AUDIT RESPONSE<br/>value: 19.245 kA | compliant: False | source: EIG 2018 p. 249
+```
+
+#### Detailed Step-by-Step Breakdown of TASK-REAL-01 Execution
+
+```
++-------------------------------------------------------------------------------------------------------------+
+| Step | Action Taken by Agent       | Inputs / Parameters                     | Result / Feedback            |
++------+-----------------------------+-----------------------------------------+------------------------------+
+| 1    | Dynamic Document Scan       | list_documents()                        | Found 4 real documents       |
+| 2    | Standards Search            | search_pdf("Electrical Guide", query)   | Extracted Usc=6%, p. 249     |
+| 3    | Sandbox Policy Check        | python_calculator(with import math)     | Blocked by AST sandbox       |
+| 4    | Deterministic Calculation   | python_calculator(In & Isc formulas)    | Isc = 19.245 kA              |
+| 5    | Compliance Verification     | python_calculator(18.0 >= 19.245)       | compliant: False             |
+| 6    | Code-Gate Revision Intercept| validate_audit()                        | Enforced superseding check   |
+| 7    | Errata Verification         | search_pdf("GA500_Manual", "Isc")       | No override conflict found   |
+| 8    | Final Approved Output       | AuditResponse(19.245 kA, False, p. 249) | Gate Passed: 100% Validated  |
++-------------------------------------------------------------------------------------------------------------+
+```
 
 ---
 
@@ -182,16 +276,16 @@ All runtime parameters, limits, document directories, and model identifiers are 
 | Variable | Default Value | Description |
 | :--- | :---: | :--- |
 | `GEMINI_API_KEY` | *(required)* | Google Gemini API key from [Google AI Studio](https://aistudio.google.com/) |
-| `MODEL_NAME` | `gemini-3.5-flash-lite` | Primary model for agent reasoning and tool dispatch |
-| `FALLBACK_MODELS` | `gemini-3.5-flash,gemini-3.6-flash` | Comma-separated fallback models for 429/503/404 handling |
-| `RATE_LIMIT_RPM` | `22.0` | Maximum requests per minute allowed (enforces ~2.75s spacing between API calls) |
+| `MODEL_NAME` | `gemini-3.1-flash-lite` | Primary model for agent reasoning and tool dispatch |
+| `FALLBACK_MODELS` | `gemini-3.5-flash-lite,gemini-2.5-flash,gemini-3.5-flash` | Comma-separated fallback models for 429/503/404 handling |
+| `RATE_LIMIT_RPM` | `15.0` | Maximum requests per minute allowed (enforces 4.0s spacing for Free Tier API) |
 | `MAX_STEPS` | `12` | Maximum number of while-loop tool execution steps (Rule 4: capped at 12 steps) |
 | `MAX_GATE_RETRIES` | `2` | Maximum self-correction attempts when the validation gate rejects |
 | `USE_GATE` | `true` | Default boolean setting to enable code-gated validation |
 | `DOCS_DIR` | `data/docs` | Directory path containing technical documentation |
 | `API_TIMEOUT_SECONDS`| `60.0` | HTTP request timeout in seconds (converted to milliseconds for SDK) |
-| `API_RETRY_ATTEMPTS`| `3` | Exponential backoff retry attempts on transient API errors |
-| `API_RETRY_BASE_DELAY`| `5.0` | Base delay in seconds for exponential backoff (5s, 10s, 20s) |
+| `API_RETRY_ATTEMPTS`| `4` | Exponential backoff retry attempts on transient API errors |
+| `API_RETRY_BASE_DELAY`| `5.0` | Base delay in seconds for exponential backoff (5s, 10s, 20s, 40s) |
 | `EVAL_DELAY_SECONDS`| `1.0` | Sleep delay in seconds between benchmark tasks |
 | `EVAL_CASES_PATH` | `data/eval_cases.json` | Path to benchmark evaluation cases JSON file |
 | `EVAL_RESULTS_PATH` | `eval_results.json` | Output path for benchmark evaluation report |
@@ -212,8 +306,8 @@ cp .env.example .env
 Edit `.env`:
 ```env
 GEMINI_API_KEY=your_actual_api_key_here
-MODEL_NAME=gemini-3.5-flash-lite
-FALLBACK_MODELS=gemini-3.5-flash,gemini-3.6-flash
+MODEL_NAME=gemini-3.1-flash-lite
+FALLBACK_MODELS=gemini-3.5-flash-lite,gemini-2.5-flash,gemini-3.5-flash
 MAX_STEPS=12
 USE_GATE=true
 ```

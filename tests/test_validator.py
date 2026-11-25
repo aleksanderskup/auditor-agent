@@ -304,3 +304,48 @@ class TestValidateAudit:
 
         assert is_valid is True
         assert err_msg == ""
+
+    def test_dynamic_revision_awareness_via_pdf_metadata(self, tmp_path: Path) -> None:
+        """Verifies that an opaque filename with title metadata is associated with a superseding document."""
+        # Base doc with title
+        d1 = fitz.open()
+        p1 = d1.new_page()
+        p1.insert_text((50, 50), "Line 1: Industrial Controller System")
+        d1.set_metadata({"title": "Industrial Controller Technical Manual", "subject": "REV-1"})
+        d1.save(str(tmp_path / "Doc_Opaque_Base.pdf"))
+        d1.close()
+
+        # Superseding doc with supplemental in text and matching title
+        d2 = fitz.open()
+        p2 = d2.new_page()
+        for i in range(5):
+            p2.insert_text((50, 30 + i * 15), f"Intro text line {i+1}")
+        p2.insert_text((50, 110), "Supplemental Technical Manual: Controller Upgrade")
+        d2.set_metadata({"title": "Industrial Controller Technical Manual", "subject": "<2>"})
+        d2.save(str(tmp_path / "Doc_Supplemental.pdf"))
+        d2.close()
+
+        question = "Check rated power of controller."
+        called_tools = [
+            {"name": "search_pdf", "args": {"filename": "Doc_Opaque_Base.pdf", "query": "power"}},
+            {"name": "python_calculator", "args": {"code": "100.0"}, "output": "100.0", "success": True},
+        ]
+        response = AuditResponse(
+            value=100.0,
+            compliant=True,
+            unit="W",
+            source_doc="Doc_Opaque_Base.pdf",
+            page_number=1,
+            reasoning="Found power in base doc.",
+        )
+
+        is_valid, err_msg = validate_audit(
+            response=response,
+            question=question,
+            called_tools=called_tools,
+            docs_dir=str(tmp_path),
+        )
+
+        assert is_valid is False
+        assert "Revision Awareness" in err_msg
+        assert "Doc_Supplemental.pdf" in err_msg

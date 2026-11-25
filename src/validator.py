@@ -58,7 +58,7 @@ class AuditResponse(BaseModel):
 
 
 SUPERSEDING_PATTERN = re.compile(
-    r"\b(errata|rev\s*2|rev\s*[2-9]|revision\s*[2-9]|ecn|supersedes|superseding|amendment)\b",
+    r"(\b(errata|rev\s*[2-9]|revision\s*[2-9]|revision\s*[c-z]|rev\s*[c-z]|ecn|supersedes|superseding|amendment|supplemental|supplement)\b|<[2-9]>)",
     re.IGNORECASE,
 )
 
@@ -69,7 +69,7 @@ STOP_TOKENS: Set[str] = {
 }
 
 
-def _extract_file_preview_lines(filepath: Path, max_lines: int = 3) -> List[str]:
+def _extract_file_preview_lines(filepath: Path, max_lines: int = 10) -> List[str]:
     """Extracts first few non-empty text lines from a PDF or text file."""
     if not filepath.is_file():
         return []
@@ -108,9 +108,22 @@ def _extract_file_preview_lines(filepath: Path, max_lines: int = 3) -> List[str]
 
 
 def _is_superseding_file(filepath: Path) -> bool:
-    """Dynamically checks if a file is a superseding document from its name and header lines."""
-    preview_lines = _extract_file_preview_lines(filepath, max_lines=3)
-    content_to_scan = f"{filepath.name} {' '.join(preview_lines)}"
+    """Dynamically checks if a file is a superseding document from its name, metadata, and header lines."""
+    preview_lines = _extract_file_preview_lines(filepath, max_lines=10)
+    meta_parts: List[str] = []
+    if filepath.name.lower().endswith(".pdf") and filepath.is_file():
+        try:
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", category=FutureWarning)
+                import fitz
+            with fitz.open(filepath) as doc:
+                meta = doc.metadata or {}
+                for k in ("title", "subject", "author"):
+                    if meta.get(k):
+                        meta_parts.append(str(meta[k]))
+        except Exception:
+            pass
+    content_to_scan = f"{filepath.name} {' '.join(meta_parts)} {' '.join(preview_lines)}"
     return bool(SUPERSEDING_PATTERN.search(content_to_scan))
 
 
@@ -123,10 +136,32 @@ def _extract_meaningful_tokens(name: str) -> Set[str]:
     }
 
 
-def _are_documents_associated(base_name: str, superseding_name: str) -> bool:
+def _extract_document_tokens(target: Union[Path, str]) -> Set[str]:
+    """Extracts semantic tokens from filename and, if a file exists, its PDF title metadata."""
+    target_path = Path(target) if not isinstance(target, Path) else target
+    tokens = _extract_meaningful_tokens(target_path.name)
+    if target_path.is_file() and target_path.name.lower().endswith(".pdf"):
+        try:
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", category=FutureWarning)
+                import fitz
+            with fitz.open(target_path) as doc:
+                meta = doc.metadata or {}
+                title = meta.get("title")
+                if title:
+                    tokens.update(_extract_meaningful_tokens(title))
+                subject = meta.get("subject")
+                if subject:
+                    tokens.update(_extract_meaningful_tokens(subject))
+        except Exception:
+            pass
+    return tokens
+
+
+def _are_documents_associated(base: Union[Path, str], superseding: Union[Path, str]) -> bool:
     """Determines dynamically if a superseding document is associated with a base document."""
-    tokens_base = _extract_meaningful_tokens(base_name)
-    tokens_super = _extract_meaningful_tokens(superseding_name)
+    tokens_base = _extract_document_tokens(base)
+    tokens_super = _extract_document_tokens(superseding)
     overlap = tokens_base.intersection(tokens_super)
     return len(overlap) >= 1 and any(len(t) >= 3 for t in overlap)
 
@@ -267,7 +302,7 @@ def validate_audit(
             if _file_was_inspected(called_tools, doc.name) or (doc.name.lower() in str(response.source_doc or "").lower()):
                 # Check for dynamically associated superseding revisions in docs_dir
                 for sup_doc in superseding_doc_files:
-                    if sup_doc.name != doc.name and _are_documents_associated(doc.name, sup_doc.name):
+                    if sup_doc.name != doc.name and _are_documents_associated(doc, sup_doc):
                         if not _file_was_inspected(called_tools, sup_doc.name):
                             return (
                                 False,

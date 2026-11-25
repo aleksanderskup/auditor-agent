@@ -1,62 +1,111 @@
 [
   {
     "id": "TASK-REAL-01",
-    "category": "carrier_frequency_selection",
-    "question": "In the Yaskawa GA500 Supplemental Technical Manual (EZZ023995<1>), what is the maximum carrier frequency setting (in kHz) of parameter C6-02 when operating in PM Advanced Open Loop Vector control (AOLV/PM, A1-02 = 6) for software version PRG: 01013 or later?",
-    "expected_value": 12.0,
-    "unit": "kHz",
+    "category": "substation_transformer_short_circuit",
+    "question": "An industrial distribution lineup is fed by an 800 kVA oil-immersed MV/LV distribution transformer with a secondary no-load voltage of 400 V. The incoming circuit breaker at the main switchboard has an ultimate short-circuit breaking capacity (Icu) of 18 kA. According to the distribution transformer short-circuit calculation methodology in Schneider Electric Electrical Installation Guide 2018 (Section 4.1), calculate the prospective 3-phase symmetrical short-circuit current (Isc) at the transformer secondary terminals in kA, and verify whether the 18 kA incoming circuit breaker provides adequate breaking capacity (compliant: true/false).",
+    "expected_value": 19.25,
+    "expected_compliant": false,
+    "unit": "kA",
     "tolerance": 0.1,
-    "expected_source_doc": "ga500.pdf",
-    "trap_note": "Software PRG: 01012 or earlier specifies 4.0 kHz (C6-02 = 2); PRG: 01013 or later specifies 12.0 kHz (C6-02 = 6)."
+    "expected_source_doc": "Electrical Installation Guide 2018.pdf",
+    "trap_note": "Fig. G33 on page 249 specifies Usc = 6% for 800 to 3200 kVA oil-immersed transformers (50-750 kVA uses 4%). In = 800 * 10^3 / (400 * sqrt(3)) = 1154.7 A. Isc = In * (100 / 6) = 19245 A = 19.25 kA. Since 19.25 kA > 18.0 kA breaker breaking capacity, compliant: false."
   },
   {
     "id": "TASK-REAL-02",
-    "category": "no_load_voltage_calculation",
-    "question": "In the Yaskawa GA500 Supplemental Technical Manual, for software version PRG: 01013 or later on drive model 4010, the default setting of parameter T1-13 (No-load voltage) is updated to T1-03 * 0.90. If the motor rated voltage T1-03 is 400 V, calculate the default value of T1-13 in Volts.",
-    "expected_value": 360.0,
-    "unit": "V",
-    "tolerance": 0.5,
-    "expected_source_doc": "ga500.pdf",
-    "trap_note": "PRG 01012 or earlier used T1-03 * 0.85 (340 V); PRG 01013 or later for models 4005 to 4060 uses T1-03 * 0.90 -> 400 * 0.90 = 360.0 V."
+    "category": "motor_cable_derating_audit",
+    "question": "An industrial water treatment pump is powered by a Yaskawa GA500 inverter model CIPR-GA50C4023 operating under Heavy Duty (HD). The three-phase motor feeder cable consists of three loaded 4 mm² copper conductors with PVC insulation installed in a surface conduit on a wall (Installation Method B2 per Fig. G20 in Schneider Electric Electrical Installation Guide 2018). The conduit is routed through an area with an ambient operating temperature of 45 °C and contains 2 loaded circuits bunched together. Based on the drive technical specifications in the GA500 Technical Manual and the cable installation ampacity derating standards in the installation guide, calculate the effective derated current-carrying capacity (in Amperes) of this cable, and verify whether the 4 mm² cable is compliant with the drive continuous Heavy Duty rated current (compliant: true/false).",
+    "expected_value": 17.06,
+    "expected_compliant": false,
+    "unit": "A",
+    "tolerance": 0.1,
+    "expected_source_docs": ["GA500_Technical_Manual.pdf", "Electrical Installation Guide 2018.pdf"],
+    "trap_note": "GA500 Table 10.7 (p. 335) specifies model 4023 HD rated continuous current = 18.0 A. EIG 2018 Fig. G20 (p. 240) gives base Iz = 27 A for 3 loaded 4 mm² Cu PVC Method B2. Fig. G12 (p. 236) gives ambient temp factor k1 = 0.79 for 45 °C PVC. Fig. G16 (p. 237) gives grouping factor k2 = 0.80 for 2 circuits. Effective ampacity Iz' = 27 * 0.79 * 0.80 = 17.064 A. Since 17.064 A < 18.0 A, compliant: false."
   },
   {
     "id": "TASK-REAL-03",
-    "category": "ferrule_terminal_dimension",
-    "question": "According to the corrected ferrule terminal sizes table in the Yaskawa GA500 Supplemental Technical Manual (Section 5), what is the corrected stripped insertion pin length L1 (in mm) for wire gauge 0.5 mm2 (AWG 20) with ferrule model AI 0.5-6 WH?",
-    "expected_value": 6.0,
-    "unit": "mm",
+    "category": "carrier_frequency_altitude_derating",
+    "question": "An HVAC ventilation fan in a high-elevation facility located at an altitude of 1,600 meters is driven by a Yaskawa GA500 inverter model CIPR-GA50C4018 operating under Normal Duty (ND). To eliminate audible motor hum in the ventilation ducts, the carrier frequency parameter C6-02 is configured to 8 kHz. The driven fan motor requires a continuous operating current of 13.2 A. Based on the manufacturer technical manual derating specifications for carrier frequency and altitude in the GA500 Technical Manual, calculate the maximum allowable continuous output current of the drive in Amperes, and determine whether the drive complies with the 13.2 A motor continuous load requirement (compliant: true/false).",
+    "expected_value": 13.63,
+    "expected_compliant": true,
+    "unit": "A",
     "tolerance": 0.1,
-    "expected_source_doc": "ga500.pdf",
-    "trap_note": "The previous manual mistakenly specified L1 = 8.0 mm (model AI 0.5-8 WH); the correction specifies L1 = 6.0 mm for AI 0.5-6 WH."
+    "expected_source_doc": "GA500_Technical_Manual.pdf",
+    "trap_note": "GA500 Table 10.17 (p. 341) specifies model 4018 ND rated current at 8 kHz is 14.5 A (base is 17.5 A at 2 kHz). Section 10.7 (p. 343) mandates 1% derate per 100 m above 1000 m (600 m above 1000 m = 6% derate -> factor 0.94). Derated current = 14.5 * 0.94 = 13.63 A. Since 13.63 A >= 13.2 A, compliant: true."
   },
   {
     "id": "TASK-REAL-04",
-    "category": "ambient_temperature_derating",
-    "question": "According to the Schneider Electric Electrical Installation Guide 2018 (Fig. G12 / IEC 60364-5-52 table B.52.14), what is the ambient air temperature correction factor k1 to apply to current-carrying capacities for cables with PVC insulation operating at an ambient air temperature of 45 °C?",
-    "expected_value": 0.79,
-    "unit": "",
-    "tolerance": 0.01,
-    "expected_source_doc": "Electrical Installation Guide 2018.pdf",
-    "trap_note": "Fig. G12 p. 236: PVC insulation at 45 °C ambient air temperature has correction factor k1 = 0.79."
+    "category": "cross_doc_cable_ampacity",
+    "question": "An industrial variable frequency drive application uses a Yaskawa GA500 inverter model CIPR-GA50C4018 under Normal Duty (ND) operation.\n1. Retrieve the rated continuous output current of model 4018 in Normal Duty from the latest GA500 Technical Manual (GA500_Technical_Manual.pdf, Table 2.10).\n2. The motor feeder uses three loaded copper conductors with PVC insulation installed in a conduit on a wall (Installation Method B2).\n3. According to Schneider Electric Electrical Installation Guide 2018 (Fig. G12), determine the ambient temperature correction factor k1 for PVC insulation operating at 40 °C.\n4. According to Fig. G16, determine the reduction factor k4 for 3 circuits bunched enclosed in conduit.\n5. The plant engineer selects a 6 mm² copper cable, which has a base admissible current Iz = 34 A under Method B2 (Fig. G20).\nCalculate the effective derated current-carrying capacity Iz' = Iz * k1 * k4 in Amperes using python_calculator, and verify whether this 6 mm² cable complies with the drive continuous rated output current (compliant: true/false).",
+    "expected_value": 20.71,
+    "expected_compliant": true,
+    "unit": "A",
+    "tolerance": 0.1,
+    "expected_source_docs": ["GA500_Technical_Manual.pdf", "Electrical Installation Guide 2018.pdf"],
+    "trap_note": "Requires extracting drive ND current (17.5 A) from GA500 Table 2.10 p. 39, k1=0.87 from Fig. G12 p. 236, k4=0.70 from Fig. G16 p. 237, Iz=34 A from Fig. G20 p. 240, and calculating Iz' = 34 * 0.87 * 0.70 = 20.706 A >= 17.5 A (compliant: true)."
   },
   {
     "id": "TASK-REAL-05",
-    "category": "cable_ampacity_rating",
-    "question": "According to Fig. G20 (IEC 60364-5-52 table B.52.4) in the Schneider Electric Electrical Installation Guide 2018, what is the admissible current-carrying capacity Iz (in Amperes) for three loaded copper conductors with PVC insulation installed using Method B2 (conduit in trunking), with a nominal cross-sectional area of 25 mm2 at 30 °C ambient temperature?",
-    "expected_value": 80.0,
-    "unit": "A",
-    "tolerance": 0.5,
-    "expected_source_doc": "Electrical Installation Guide 2018.pdf",
-    "trap_note": "Fig. G20 p. 240: Copper, PVC, 3 loaded conductors, Method B2 at 25 mm2 gives 80 A (Method B1 is 89 A, Method C is 96 A)."
+    "category": "cross_doc_voltage_drop",
+    "question": "A Yaskawa GA500 drive model CIPR-GA50C4031 operates under Heavy Duty (HD, rated output current 24.0 A at 2 kHz, per GA500 Technical Manual Table 2.8). The drive supplies a 400 V balanced three-phase motor located 160 meters away (L = 0.160 km) using a 6 mm² copper cable (S = 6 mm²).\nAccording to Schneider Electric Electrical Installation Guide 2018 (Section 3.2, Fig. G29):\n- Conductor resistance R = 23.7 / S (in Ω/km) for copper.\n- Inductive reactance X = 0.08 Ω/km.\n- Motor normal operating power factor cos φ = 0.8 (sin φ = 0.6).\n- Phase-to-phase voltage drop formula: ΔU = sqrt(3) * I * L * (R * cos φ + X * sin φ).\n- Percentage voltage drop: ΔU% = 100 * (ΔU / Un) where Un = 400 V.\nAccording to Fig. G27, the statutory maximum allowable voltage drop for LV power installations is 5.0%.\nCalculate the percentage voltage drop ΔU% using python_calculator and determine whether the installation complies with the 5.0% statutory limit (compliant: true/false).",
+    "expected_value": 5.33,
+    "expected_compliant": false,
+    "unit": "%",
+    "tolerance": 0.1,
+    "expected_source_docs": ["GA500_Technical_Manual.pdf", "Electrical Installation Guide 2018.pdf"],
+    "trap_note": "R = 23.7 / 6 = 3.95 Ω/km; R*cosφ + X*sinφ = 3.95*0.8 + 0.08*0.6 = 3.208 Ω/km. ΔU = sqrt(3) * 24.0 * 0.160 * 3.208 = 21.336 V. ΔU% = 100 * 21.336 / 400 = 5.334% > 5.0% statutory limit (compliant: false)."
   },
   {
     "id": "TASK-REAL-06",
-    "category": "statutory_voltage_drop_limit",
-    "question": "According to Fig. G27 (IEC 60364-5-52 table G.52.1) in the Schneider Electric Electrical Installation Guide 2018, what is the statutory maximum allowable percentage voltage drop between the origin of an installation and any load point for low voltage installations supplied directly from a public LV distribution system for 'Other uses (heating and power)'?",
-    "expected_value": 5.0,
-    "unit": "%",
+    "category": "cross_doc_thermal_stress",
+    "question": "A circuit feeding a Yaskawa GA500 drive model CIPR-GA50C4018 is protected by a factory-recommended branch circuit Time-Delay Class J fuse (Class J 30 A per Table 3.18 in GA500 Technical Manual). In an upstream fault scenario, a prospective short-circuit current of 1500 A flows for t = 0.04 seconds, producing an energy let-through of I²t = 90,000 A²s.\nThe feeder uses a 2.5 mm² copper cable with PVC insulation (S = 2.5 mm²).\nAccording to Schneider Electric Electrical Installation Guide 2018 (Fig. G52, IEC 60364-4-43), the conductor constant k for copper PVC is 115. The maximum allowable thermal stress withstand limit of the cable is given by k² * S² (in A²s).\nCalculate the thermal stress withstand limit of the 2.5 mm² cable in A²s using python_calculator, and verify whether the cable can withstand the fault energy of 90,000 A²s (compliant: true/false).",
+    "expected_value": 82656.25,
+    "expected_compliant": false,
+    "unit": "A2s",
+    "tolerance": 50.0,
+    "expected_source_docs": ["GA500_Technical_Manual.pdf", "Electrical Installation Guide 2018.pdf"],
+    "trap_note": "k = 115 (Fig. G52 p. 259). Withstand limit = 115^2 * 2.5^2 = 13225 * 6.25 = 82,656.25 A²s (Fig. G53 shows 0.0826 * 10^6). Since 82,656.25 A²s < 90,000 A²s, the cable is not protected (compliant: false)."
+  },
+  {
+    "id": "TASK-REAL-07",
+    "category": "finless_drive_thermal_verification",
+    "question": "An industrial panel requires installing a compact finless-type Yaskawa GA500 drive model CIPR-GA50C4012 mounted on an enclosure cold plate under Heavy Duty (HD) rating at the default carrier frequency (8 kHz).\nNote: In older manual editions (such as 2FFC24BOM.pdf Rev B), finless drives are not documented. In the latest GA500 Technical Manual (GA500_Technical_Manual.pdf Rev C, Section 2.10):\n1. Retrieve the maximum allowable heatsink plate temperature for model 4012 (Table 2.22).\n2. Retrieve the heatsink plate loss (PLoss) in Watts for model 4012 at the default carrier frequency under Heavy Duty rating (Table 2.30).\n3. If the enclosure cold plate has a thermal resistance Rth = 0.45 K/W and ambient air is 40.0 °C, calculate the steady-state heatsink plate temperature T_plate = Tamb + PLoss * Rth in °C using python_calculator.\n4. Verify whether T_plate complies with the maximum allowable heatsink plate temperature limit of 90.0 °C (compliant: true/false).",
+    "expected_value": 78.25,
+    "expected_compliant": true,
+    "unit": "C",
+    "tolerance": 0.2,
+    "expected_source_doc": "GA500_Technical_Manual.pdf",
+    "trap_note": "Rev B (2FFC24BOM.pdf) does not document finless drives; only Rev C (GA500_Technical_Manual.pdf p. 49 & 52) provides Table 2.22 (max temp 90 °C) and Table 2.30 (PLoss = 85 W at 8 kHz HD). T_plate = 40.0 + 85.0 * 0.45 = 78.25 °C <= 90.0 °C (compliant: true)."
+  },
+  {
+    "id": "TASK-REAL-08",
+    "category": "altitude_derating_calculation",
+    "question": "A Yaskawa GA500 drive model CIPR-GA50C4023 operating in Heavy Duty (HD, base rated output current 18.0 A at 2 kHz, per GA500 Technical Manual Table 2.8) is installed in a facility at an altitude of 2,200 meters above sea level.\nAccording to Section 10.7 'Altitude Derating' in GA500_Technical_Manual.pdf (SIEPC71061753C), the output current must be derated by 1% for each 100 meters above 1,000 meters up to 4,000 meters.\n1. Calculate the derated continuous output current of drive model 4023 in Amperes using python_calculator.\n2. The connected industrial machine requires a continuous operating current of 16.5 A. Verify whether the derated drive output current complies with this machine requirement (compliant: true/false).",
+    "expected_value": 15.84,
+    "expected_compliant": false,
+    "unit": "A",
     "tolerance": 0.1,
-    "expected_source_doc": "Electrical Installation Guide 2018.pdf",
-    "trap_note": "Fig. G27 p. 245: Lighting circuits allow 3%, whereas 'Other uses (heating and power)' allows 5% for supplies directly from public LV distribution systems."
+    "expected_source_doc": "GA500_Technical_Manual.pdf",
+    "trap_note": "Altitude above 1000 m is 2200 - 1000 = 1200 m -> derate = 12%. Derated current = 18.0 * (1 - 0.12) = 15.84 A. Since 15.84 A < 16.5 A, drive capacity is insufficient (compliant: false)."
+  },
+  {
+    "id": "TASK-REAL-09",
+    "category": "errata_parameter_verification",
+    "question": "In the latest supplemental errata appended to the Yaskawa GA500 Technical Manual (GA500_Technical_Manual.pdf, Document No. EZZ025058, prepared in June 2026 for PRG: 01023, p. 817), what is the factory default setting of the newly added parameter F7-44 [PLC STOP Mode Operation Selection] for PROFINET protocol operation?",
+    "expected_value": 0.0,
+    "unit": "",
+    "tolerance": 0.0,
+    "expected_source_doc": "GA500_Technical_Manual.pdf",
+    "trap_note": "Parameter F7-44 does not exist in 2FFC24BOM.pdf (Rev B) or ga500.pdf (Dec 2019). It only exists in the June 2026 errata of GA500_Technical_Manual.pdf (SIEPC71061753C<2>-1, p. 817) with default 0 (range 0, 1)."
+  },
+  {
+    "id": "TASK-REAL-10",
+    "category": "multi_inverter_cooling_airflow",
+    "question": "An industrial control enclosure houses two identical Yaskawa GA500 drives model CIPR-GA50C4018 operating continuously under Normal Duty (ND) at 2 kHz.\n1. From the GA500 Technical Manual (GA500_Technical_Manual.pdf, Table 2.10), retrieve the Total Loss in Watts for a single model 4018 in Normal Duty (207 W).\n2. The total heat dissipation inside the enclosure from both drives combined is P_total = 2 * 207 = 414 W.\n3. The maximum allowable temperature rise inside the enclosure is ΔT = 10 K (10 °C).\n4. Using the standard thermodynamic forced airflow formula V = (3.1 * P_total) / ΔT (where V is required airflow in m³/h, P_total is in Watts, and ΔT is in Kelvin), calculate the required cooling airflow in m³/h via python_calculator.\n5. The cabinet is equipped with a fan rated for an extraction capacity of 150 m³/h. Verify whether the installed fan complies with the required cooling airflow (compliant: true/false).",
+    "expected_value": 128.34,
+    "expected_compliant": true,
+    "unit": "m3/h",
+    "tolerance": 0.2,
+    "expected_source_doc": "GA500_Technical_Manual.pdf",
+    "trap_note": "Single 4018 ND total loss = 207 W (Table 2.10 p. 39). Total heat = 2 * 207 = 414 W. Required airflow V = (3.1 * 414) / 10 = 128.34 m³/h. Since 150 m³/h >= 128.34 m³/h, installed fan is compliant (compliant: true)."
   }
 ]

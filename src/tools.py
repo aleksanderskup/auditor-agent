@@ -134,7 +134,7 @@ def list_documents() -> str:
         return f"Documents directory '{docs_dir}' is empty."
 
     supersede_pattern = re.compile(
-        r"\b(errata|rev\s*[2-9]|revision\s*[2-9]|ecn|amendment|supersedes|superseding)\b",
+        r"(\b(errata|rev\s*[2-9]|revision\s*[2-9]|revision\s*[c-z]|rev\s*[c-z]|ecn|amendment|supersedes|superseding|supplemental|supplement)\b|<[2-9]>)",
         re.IGNORECASE,
     )
     document_summaries: List[str] = []
@@ -145,10 +145,16 @@ def list_documents() -> str:
 
         filename = entry.name
         first_lines: List[str] = []
+        meta_parts: List[str] = []
 
         if filename.lower().endswith(".pdf"):
             try:
                 with fitz.open(entry) as doc:
+                    meta = doc.metadata or {}
+                    for k in ("title", "subject", "author"):
+                        if meta.get(k):
+                            meta_parts.append(str(meta[k]))
+
                     lines: List[str] = []
                     for page in doc:
                         text = page.get_text()
@@ -156,9 +162,9 @@ def list_documents() -> str:
                             cleaned = line.strip()
                             if cleaned:
                                 lines.append(cleaned)
-                                if len(lines) == 3:
+                                if len(lines) >= 10:
                                     break
-                        if len(lines) == 3:
+                        if len(lines) >= 10:
                             break
                     first_lines = lines
             except Exception as exc:
@@ -171,21 +177,22 @@ def list_documents() -> str:
                         cleaned = line.strip()
                         if cleaned:
                             lines.append(cleaned)
-                            if len(lines) == 3:
+                            if len(lines) >= 10:
                                 break
                     first_lines = lines
             except Exception as exc:
                 first_lines = [f"[Error reading file: {exc}]"]
 
-        header_text = " ".join(first_lines)
+        header_text = " ".join(meta_parts + first_lines)
         scan_target = f"{filename} {header_text}"
         is_superseding = bool(supersede_pattern.search(scan_target))
 
         flag = " [SUPERSEDING REVISION]" if is_superseding else ""
         lines_repr = [f"- {filename}{flag}"]
-        for idx, line in enumerate(first_lines, start=1):
+        preview_lines = first_lines[:3]
+        for idx, line in enumerate(preview_lines, start=1):
             lines_repr.append(f"  Line {idx}: {line}")
-        if not first_lines:
+        if not preview_lines:
             lines_repr.append("  (No text found)")
 
         document_summaries.append("\n".join(lines_repr))
@@ -304,8 +311,7 @@ def search_pdf(filename: str, query: str, max_pages: int = 5) -> str:
                             score += 150
 
                 if score > 0:
-                    page_display = _extract_page_content(page)
-                    scored_pages.append((score, page_number, page_display))
+                    scored_pages.append((score, page_number, page_index))
 
             if not scored_pages:
                 return f"No matches found for '{query}' in '{filename}'."
@@ -320,8 +326,8 @@ def search_pdf(filename: str, query: str, max_pages: int = 5) -> str:
             selected_pages.sort(key=lambda item: item[1])
 
             pages_output = [
-                f"--- Page {p_num} ---\n{text}"
-                for _, p_num, text in selected_pages
+                f"--- Page {p_num} ---\n{_extract_page_content(doc[p_idx])}"
+                for _, p_num, p_idx in selected_pages
             ]
             result_str = "\n\n".join(pages_output)
 
