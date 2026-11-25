@@ -278,9 +278,15 @@ class SpecAuditorAgent:
                 )
             if not api_key:
                 raise ValueError("GEMINI_API_KEY not found in environment or .env file.")
-            # In google-genai types.HttpOptions, timeout is in milliseconds (e.g. 60.0s -> 60000ms)
-            timeout_ms = int(self.api_timeout_seconds * 1000.0) if self.api_timeout_seconds < 1000.0 else int(self.api_timeout_seconds)
-            http_opts = types.HttpOptions(timeout=timeout_ms) if hasattr(types, "HttpOptions") else None
+            # In google-genai types.HttpOptions, timeout is in milliseconds (e.g. 60.0s -> 60000ms),
+            # but httpx client requires timeout in seconds via client_args.
+            timeout_sec = float(self.api_timeout_seconds)
+            timeout_ms = int(timeout_sec * 1000.0) if timeout_sec < 1000.0 else int(timeout_sec)
+            http_opts = (
+                types.HttpOptions(timeout=timeout_ms, client_args={"timeout": timeout_sec})
+                if hasattr(types, "HttpOptions")
+                else None
+            )
             if http_opts is not None:
                 self.client = genai.Client(api_key=api_key, http_options=http_opts)
             else:

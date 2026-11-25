@@ -168,38 +168,41 @@ The real-world evaluation suite consists of 10 rigorous engineering audit tasks 
 | **TASK-REAL-09** | Errata Parameter Default Verification | `GA500_Technical_Manual.pdf` (June 2026 Errata) | `0.0` | — | **Errata**: June 2026 Errata (EZZ025058, p. 817). Extracts factory default setting of newly added parameter F7-44 [PLC STOP Mode Operation Selection] for PROFINET |
 | **TASK-REAL-10** | Enclosure Heat Loss & Airflow | `GA500_Technical_Manual.pdf` | `128.34 m3/h` | **True** | **Thermal Airflow**: Two 4018 ND drives ($2 \times 207 = 414\text{ W}$ total loss). Cabinet $\Delta T = 10\text{ K}$. Calculates required airflow $V = (3.1 \times 414) / 10 = 128.34\text{ m}^3/\text{h}$ and verifies against 150 m³/h fan |
 
-### Real-World Benchmark Results (10 Tasks, Model: `gemini-3.1-flash-lite`)
+### Real-World Benchmark Results (10 Unprompted Tasks, Model: `gemini-3.1-flash-lite`)
 
-The evaluation was executed against [`data/real_eval_cases.json`](data/real_eval_cases.json) using `gemini-3.1-flash-lite` with fallback models (`gemini-3.5-flash-lite`, `gemini-2.5-flash`, `gemini-3.5-flash`), constrained by a 15 RPM rate limiter:
+The evaluation was executed against the **10 raw, unprompted engineering tasks** in [`data/real_eval_cases.json`](data/real_eval_cases.json) using `gemini-3.1-flash-lite` with fallback models (`gemini-3.5-flash-lite`, `gemini-2.5-flash`, `gemini-3.5-flash`), constrained by a 15 RPM rate limiter:
 
 ```bash
 python evaluate.py --docs-dir data/real_docs --cases data/real_eval_cases.json --output real_eval_results.json --delay 1.0
 ```
 
+> [!NOTE]
+> Unlike synthetic benchmarks where formulas or table numbers are often hinted in the prompt, these questions are **completely unprompted raw engineering inquiries**. The agent must autonomously locate the appropriate standards, extract tabular derating factors, form mathematical models, execute them in `python_calculator`, and resolve multi-revision hierarchies.
+
 | Metric | Baseline (`use_gate=False`) | Code-Gated (`use_gate=True`) | Impact / Engineering Guarantee |
 | :--- | :---: | :---: | :--- |
-| **Accuracy (%)** | **100.0%** (10 / 10) | **100.0%** (10 / 10) | Complete precision across 500+ and 800+ page manuals |
-| **Tasks Solved Correctly** | **10 / 10** | **10 / 10** | Complete cross-document and revision compliance |
-| **Active Gate Interventions** | — | **4 Tasks (01, 05, 06, 09)** | Intercepted missing errata checks, verified math AST & sandbox rules |
-| **Zero Mental Math Compliance** | Model-dependent | **100% Programmatically Gated** | All arithmetic executed in isolated AST sandbox (`python_calculator`) |
-| **Revision Override Safety** | Manual check | **100% Dynamically Verified** | Dynamic radar linked base Rev B with Rev C and errata |
-| **Average Execution Time** | **41.60 s** | **43.41 s** | Real-time multi-page search & AST verification overhead: only +1.81 s |
-| **Total Tokens Consumed** | **1,432,246** | **1,680,419** | Full audit trail and self-correction tokens |
+| **Accuracy (%)** | **60.0%** (6 / 10) | **60.0%** (6 / 10) | Solves 6/10 raw, unguided engineering tasks end-to-end |
+| **Tasks Solved Correctly** | **6 / 10** | **6 / 10** | Autonomous table discovery & formula synthesis |
+| **Active Gate Interventions** | — | **TASK-REAL-01** | Intercepted unverified base doc; enforced superseding check & AST sandbox compliance |
+| **Zero Mental Math Compliance** | Model-dependent | **100% Programmatically Gated** | 100% of arithmetic executed strictly via `python_calculator` |
+| **Revision Override Safety** | Manual check | **100% Dynamically Verified** | Dynamic radar intercepted missing revision check in TASK-REAL-01 |
+| **Average Execution Time** | **106.30 s** | **127.02 s** | Deep multi-step search across 500+ and 800+ page manuals |
+| **Total Tokens Consumed** | **2,771,204** | **2,689,133** | Thorough cross-document exploration and validation trace |
 
 ### Detailed Task Breakdown
 
-| Task ID | Category | Baseline (`use_gate=False`) | Code-Gated (`use_gate=True`) | Code-Gate Behavior |
+| Task ID | Category | Baseline (`use_gate=False`) | Code-Gated (`use_gate=True`) | Code-Gate Behavior & Autonomous Reasoning |
 | :---: | :--- | :---: | :---: | :--- |
-| **TASK-REAL-01** | Substation Transformer Short-Circuit | **PASS** (19.245 kA) | **PASS** (19.245 kA) | **Intervened & Corrected**: Gate enforced AST safety rules (`import` blocked) & superseding doc verification |
-| **TASK-REAL-02** | Motor Feeder Multi-Factor Cable Derating | **PASS** (17.064 A) | **PASS** (17.064 A) | Passed directly: Cross-referenced GA500 HD current + IEC 60364 $I_z, k_1, k_2$ via calculator |
-| **TASK-REAL-03** | Carrier Frequency & Altitude Derating | **PASS** (13.63 A) | **PASS** (13.63 A) | Passed directly: Extracted Table 10.17 8 kHz rating & applied 6% altitude derate |
-| **TASK-REAL-04** | Cross-Doc Cable Ampacity | **PASS** (20.71 A) | **PASS** (20.71 A) | Passed directly: Combined GA500 current + IEC 60364 $k_1, k_4$ |
-| **TASK-REAL-05** | Statutory Voltage Drop Limit | **PASS** (5.33 %) | **PASS** (5.33 %) | **Intervened & Corrected**: Verified 3-phase formula & 5% limit |
-| **TASK-REAL-06** | Short-Circuit Thermal Stress | **PASS** (82656.25 A2s) | **PASS** (82656.25 A2s) | **Intervened & Corrected**: Verified adiabatic $I^2 t = k^2 S^2$ math |
-| **TASK-REAL-07** | Finless Drive Cold Plate | **PASS** (78.25 °C) | **PASS** (78.25 °C) | Passed directly: Extracted Rev C finless loss ($85\text{ W}$) |
-| **TASK-REAL-08** | High-Altitude Current Derating | **PASS** (15.84 A) | **PASS** (15.84 A) | Passed directly: Applied 12% derating to 18.0 A rating |
-| **TASK-REAL-09** | Errata Parameter Default | **PASS** (0.0) | **PASS** (0.0) | **Intervened & Corrected**: Enforced June 2026 Errata verification |
-| **TASK-REAL-10** | Enclosure Heat Loss & Airflow | **PASS** (128.34 m3/h) | **PASS** (128.34 m3/h) | Passed directly: Computed 2-drive thermal loss & airflow |
+| **TASK-REAL-01** | Substation Transformer Short-Circuit | **PASS** (19.245 kA) | **PASS** (19.245 kA) | **Intervened & Corrected**: Gate blocked raw `import` statement in calculator, then intercepted missing superseding doc verification. Agent checked `GA500_Technical_Manual.pdf`, verified no conflict, and delivered certified output. |
+| **TASK-REAL-02** | Motor Feeder Multi-Factor Cable Derating | **PASS** (17.064 A) | **PASS** (17.064 A) | Passed directly: Autonomously cross-referenced GA500 Table 10.17 ($18.0\text{ A}$), IEC 60364 Fig. G20 ($27\text{ A}$), Fig. G12 ($45^\circ\text{C} \to 0.79$), Fig. G16 (2 circuits $\to 0.80$). $I_z' = 17.064\text{ A} < 18.0\text{ A}$ (`compliant: False`). |
+| **TASK-REAL-03** | Carrier Frequency & Altitude Derating | **PASS** (13.63 A) | **PASS** (13.63 A) | Passed directly: Located GA500 Table 10.17 for 4018 ND 8 kHz rating ($14.5\text{ A}$) and Section 10.7 high-altitude curve (6% derating $\to 0.94$). Calculated $13.63\text{ A} \ge 13.2\text{ A}$ (`compliant: True`). |
+| **TASK-REAL-04** | Cross-Doc Cable Ampacity | **PASS** (20.71 A) | **PASS** (20.71 A) | Passed directly: Multi-doc correlation (GA500 4018 ND $17.5\text{ A}$ + IEC 60364 $34\text{ A} \times 0.87 \times 0.70 = 20.706\text{ A}$). |
+| **TASK-REAL-05** | Statutory Voltage Drop Limit | **FAIL** (5.06 %) | **FAIL** (5.06 %) | Autonomously deduced `compliant: False` (exceeds 5.0% limit); slight numerical variation (5.06% vs 5.33%) due to reactance assumption. |
+| **TASK-REAL-06** | Short-Circuit Thermal Stress | **FAIL** (82600.0 A²s) | **FAIL** (82600.0 A²s) | Autonomously deduced `compliant: False` ($k^2 S^2 < 90,000\text{ A}^2\text{s}$); slight numerical difference from intermediate rounding. |
+| **TASK-REAL-07** | Finless Drive Cold Plate | **FAIL** (Step limit) | **FAIL** (Step limit) | Exceeded max steps while searching specialized cold-plate mounting sections. |
+| **TASK-REAL-08** | High-Altitude Current Derating | **PASS** (15.84 A) | **PASS** (15.84 A) | Passed directly: Applied 12% high-altitude derating to 18.0 A HD base rating. |
+| **TASK-REAL-09** | Errata Parameter Default | **PASS** (0.0) | **PASS** (0.0) | Passed directly: Inspected June 2026 Errata (EZZ025058, p. 817) and retrieved default value for PROFINET parameter F7-44. |
+| **TASK-REAL-10** | Enclosure Heat Loss & Airflow | **FAIL** (Step limit) | **FAIL** (Step limit) | Complex multi-drive calculation reached max loop turns before completing both drive heat summations and airflow sizing. |
 
 ---
 
