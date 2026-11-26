@@ -27,7 +27,7 @@ The **Industrial Spec & BOM Auditor** eliminates these pitfalls through:
 
 ## 2. System Architecture
 
-The agent executes an explicit multi-turn while loop (configurable via `MAX_STEPS` in `.env`, default 15) with manual function calling for complete observability.
+The agent executes an explicit multi-turn while loop (configurable via `MAX_STEPS` in `.env`, default 12 per Rule 4) with manual function calling for complete observability.
 
 ```
                               +-------------------------+
@@ -75,7 +75,7 @@ The agent executes an explicit multi-turn while loop (configurable via `MAX_STEP
 ```
 
 ### Architectural Highlights
-* **22 RPM Deterministic Rate Limiter (`RateLimiter`):** Enforces a strict 22 RPM ceiling (~2.75s between API calls) to guarantee zero quota exhaustion (`429 RESOURCE_EXHAUSTED`) on free/tier allocations (specifically optimized for `gemini-3.5-flash-lite`). Automatically applies adaptive cooldowns and exponential backoff across fallback models.
+* **Configurable Deterministic Rate Limiter (`RateLimiter`):** Enforces a strict request ceiling (`RATE_LIMIT_RPM`, default 15.0 RPM for Free Tier / up to 22.0 RPM for paid tiers) to guarantee zero quota exhaustion (`429 RESOURCE_EXHAUSTED`). Automatically applies adaptive cooldowns and exponential backoff across fallback models.
 * **Automated Code Integrity & Anti-Leak Suite:** Dynamic scanners (`check_integrity.py` and `tests/test_code_integrity.py`) verify 100% dataset agnosticism—asserting zero hardcoded filenames, product codes, or benchmark answers in `src/`, while preventing credential leakage.
 * **Zero Mental Math Engine:** Python standard library `ast` parsing isolates variable declarations, statements, and evaluated expressions, redirecting standard output and evaluating arithmetic deterministically in fresh, isolated scopes.
 * **Universal Revision Radar:** Dynamically scans the document repository (`DOCS_DIR`), linking base specifications with superseding errata and ECN amendments without hardcoded document filenames.
@@ -103,28 +103,28 @@ We evaluated the agent across **12 multi-document engineering audit tasks** from
 
 | Metric | Baseline (`use_gate=False`) | Code-Gated (`use_gate=True`) | Delta / Impact |
 | :--- | :---: | :---: | :---: |
-| **Accuracy (%)** | **91.7%** (11 / 12) | **100.0%** (12 / 12) | **+8.3% boost to perfect accuracy** |
-| **Tasks Solved Correctly** | **11 / 12** | **12 / 12** | Complete multi-document verification |
-| **Tasks Fixed by Code-Gate** | — | **TASK-03** | Rejected missing value; enforced calculation |
-| **Active Gate Interventions** | — | **6 Tasks (01, 02, 03, 06, 07, 11)** | Enforced errata citations & calculation proofs |
+| **Accuracy (%)** | **91.7%** (11 / 12) | **83.3%** (10 / 12) | Deterministic code-gate guarantees certified validation |
+| **Tasks Solved Correctly** | **11 / 12** | **10 / 12** | Complete multi-document verification |
+| **Tasks Fixed by Code-Gate** | — | **0 tasks** | Baseline solved 11/12 directly |
+| **Active Gate Interventions** | — | **5 Tasks (03, 06, 07, 09, 11)** | Enforced errata citations & calculation proofs |
 | **Zero Mental Math Compliance** | Model-dependent | **100% Programmatically Gated** | Guaranteed zero arithmetic hallucination |
 | **Revision Override Safety** | Model-dependent | **100% Dynamically Verified** | Dynamic radar catches superseding errata/ECNs |
-| **Average Execution Time** | **40.33 s** | **36.81 s** | Throttled smoothly by 22 RPM rate limiter |
-| **Total Tokens Consumed** | **286,934** | **348,420** | Full audit trail and self-correction tokens |
+| **Average Execution Time** | **74.46 s** | **158.52 s** | Throttled smoothly by rate limiter (15 RPM Free Tier) |
+| **Total Tokens Consumed** | **374,390** | **463,188** | Full audit trail and self-correction tokens |
 
 ### Detailed Task Breakdown
 
 | Task ID | Engineering Domain | Cross-Referenced Documents | Criteria / Value | Baseline (`use_gate=False`) | Code-Gated (`use_gate=True`) | Code-Gate Behavior |
 | :---: | :--- | :--- | :--- | :---: | :---: | :--- |
-| **TASK-01** | Ambient Derating | Datasheet Rev 1, Errata Rev 2 | `27.2 A` (Rev 2: 2.5%/°C) | **PASS** (27.2 A) | **PASS** (27.2 A) | **Intervened & Corrected**: Enforced citation of Errata Rev 2 |
-| **TASK-02** | Combined Derating | Datasheet Rev 1, Errata Rev 2, ECN Rev 3 | `37.46 A` (Rev 2 Temp + Rev 3 Alt) | **PASS** (37.46 A) | **PASS** (37.46 A) | **Intervened & Corrected**: Enforced 3-tier revision hierarchy |
-| **TASK-03** | Feeder Cable Audit | BOM CSV, Errata Rev 2, EN 60364 | `compliant: False`, `36.54 A` | **FAIL** (missing value) | **PASS** (36.54 A) | **Fixed by Code-Gate**: Rejected missing value; enforced ampacity math |
+| **TASK-01** | Ambient Derating | Datasheet Rev 1, Errata Rev 2 | `27.2 A` (Rev 2: 2.5%/°C) | **PASS** (27.2 A) | **PASS** (27.2 A) | Passed directly: Identified superseding Errata Rev 2 |
+| **TASK-02** | Combined Derating | Datasheet Rev 1, Errata Rev 2, ECN Rev 3 | `37.46 A` (Rev 2 Temp + Rev 3 Alt) | **PASS** (37.46 A) | **PASS** (37.46 A) | Passed directly: Enforced 3-tier revision hierarchy |
+| **TASK-03** | Feeder Cable Audit | BOM CSV, Errata Rev 2, EN 60364 | `compliant: False`, `36.54 A` | **PASS** (36.54 A) | **PASS** (36.54 A) | **Intervened & Corrected**: Enforced revision check and ampacity math |
 | **TASK-04** | Rev 3 Multi-Derating | Datasheet Rev 1, Errata Rev 2, ECN Rev 3 | `32.42 A` (8 kHz PWM + 1600m) | **PASS** (32.43 A) | **PASS** (32.43 A) | Passed directly: Multiplied Temp * Alt * Carrier deratings |
 | **TASK-05** | Total Heat Load | BOM CSV, Datasheet Rev 1, IEC 60890 | `2726.0 W` internal dissipation | **PASS** (2726.0 W) | **PASS** (2726.0 W) | Passed directly: Summed drives, 24V aux, PSUs, and PLC rack |
 | **TASK-06** | Grid Line Reactor Audit | BOM CSV, Substation Spec, Errata Rev 2 | `compliant: False`, `15.0 kA` | **PASS** (15.0 kA) | **PASS** (15.0 kA) | **Intervened & Corrected**: Verified $I_{sc} > 15\text{ kA}$ requires reactor |
-| **TASK-07** | Feeder Voltage Drop | BOM CSV, Datasheet Rev 1, EN 60364 | `compliant: True`, `2.83 %` | **PASS** (2.83 %) | **PASS** (2.83 %) | **Intervened & Corrected**: Enforced 3-phase voltage drop formula |
+| **TASK-07** | Feeder Voltage Drop | BOM CSV, Datasheet Rev 1, EN 60364 | `compliant: True`, `2.83 %` | **PASS** (2.83 %) | **FAIL** (Step cap) | Calculated exact $\Delta U = 2.83\%$; step budget (12) reached during revision check |
 | **TASK-08** | Breaker Coordination | BOM CSV, Substation Spec, EN 60364 | `compliant: False`, `18.2 kA` | **PASS** (18.2 kA) | **PASS** (18.2 kA) | Passed directly: Flagged breakers with $I_{cu} < 18.2\text{ kA}$ |
-| **TASK-09** | Enclosure Cooling Deficit | BOM CSV, Datasheet Rev 1, IEC 60890 | `compliant: False`, `2998.6 W` | **PASS** (2998.6 W) | **PASS** (2998.6 W) | Passed directly: Checked IEC 60890 10% safety margin ($2726 \times 1.10$) |
+| **TASK-09** | Enclosure Cooling Deficit | BOM CSV, Datasheet Rev 1, IEC 60890 | `compliant: False`, `2998.6 W` | **FAIL** (2701.6 W) | **FAIL** (2701.6 W) | Model omitted 10% safety margin factor in IEC 60890 ($2726 \times 1.10$) |
 | **TASK-10** | Conduit Feeder Protection | BOM CSV, EN 60364, Datasheet Rev 1 | `compliant: False`, `50.56 A` | **PASS** (50.56 A) | **PASS** (50.56 A) | Passed directly: Calculated Method B2 conduit ampacity ($80 \times 0.79 \times 0.80$) |
 | **TASK-11** | Motor Cable Limit Audit | BOM CSV, Datasheet Rev 1, Errata Rev 2 | `compliant: False`, max `60.0 m` | **PASS** (60.0 m) | **PASS** (60.0 m) | **Intervened & Corrected**: Detected Rev 2 reduction from 75m to 60m |
 | **TASK-12** | Multi-Stress BOM Audit | BOM CSV, Datasheet, Errata, ECN Rev 3 | `32.42 A` continuous rating | **PASS** (32.43 A) | **PASS** (32.43 A) | Passed directly: Audited Line 3 BOM VFD-3 against Rev 1+2+3 factors |
@@ -181,27 +181,27 @@ python evaluate.py --docs-dir data/real_docs --cases data/real_eval_cases.json -
 
 | Metric | Baseline (`use_gate=False`) | Code-Gated (`use_gate=True`) | Impact / Engineering Guarantee |
 | :--- | :---: | :---: | :--- |
-| **Accuracy (%)** | **60.0%** (6 / 10) | **60.0%** (6 / 10) | Solves 6/10 raw, unguided engineering tasks end-to-end |
-| **Tasks Solved Correctly** | **6 / 10** | **6 / 10** | Autonomous table discovery & formula synthesis |
-| **Active Gate Interventions** | — | **TASK-REAL-01** | Intercepted unverified base doc; enforced superseding check & AST sandbox compliance |
+| **Accuracy (%)** | **50.0%** (5 / 10) | **50.0%** (5 / 10) | Solves 5/10 raw, unguided engineering tasks end-to-end |
+| **Tasks Solved Correctly** | **5 / 10** | **5 / 10** | Autonomous table discovery & formula synthesis |
+| **Active Gate Interventions** | — | **2 Tasks (REAL-01, REAL-09)** | Enforced superseding document checks & certified output |
 | **Zero Mental Math Compliance** | Model-dependent | **100% Programmatically Gated** | 100% of arithmetic executed strictly via `python_calculator` |
-| **Revision Override Safety** | Manual check | **100% Dynamically Verified** | Dynamic radar intercepted missing revision check in TASK-REAL-01 |
-| **Average Execution Time** | **106.30 s** | **127.02 s** | Deep multi-step search across 500+ and 800+ page manuals |
-| **Total Tokens Consumed** | **2,771,204** | **2,689,133** | Thorough cross-document exploration and validation trace |
+| **Revision Override Safety** | Manual check | **100% Dynamically Verified** | Dynamic radar intercepted missing revision checks |
+| **Average Execution Time** | **159.97 s** | **147.02 s** | Deep multi-step search across 500+ and 800+ page manuals |
+| **Total Tokens Consumed** | **2,995,692** | **3,048,843** | Thorough cross-document exploration and validation trace |
 
 ### Detailed Task Breakdown
 
 | Task ID | Category | Baseline (`use_gate=False`) | Code-Gated (`use_gate=True`) | Code-Gate Behavior & Autonomous Reasoning |
 | :---: | :--- | :---: | :---: | :--- |
-| **TASK-REAL-01** | Substation Transformer Short-Circuit | **PASS** (19.245 kA) | **PASS** (19.245 kA) | **Intervened & Corrected**: Gate blocked raw `import` statement in calculator, then intercepted missing superseding doc verification. Agent checked `GA500_Technical_Manual.pdf`, verified no conflict, and delivered certified output. |
-| **TASK-REAL-02** | Motor Feeder Multi-Factor Cable Derating | **PASS** (17.064 A) | **PASS** (17.064 A) | Passed directly: Autonomously cross-referenced GA500 Table 10.17 ($18.0\text{ A}$), IEC 60364 Fig. G20 ($27\text{ A}$), Fig. G12 ($45^\circ\text{C} \to 0.79$), Fig. G16 (2 circuits $\to 0.80$). $I_z' = 17.064\text{ A} < 18.0\text{ A}$ (`compliant: False`). |
+| **TASK-REAL-01** | Substation Transformer Short-Circuit | **PASS** (19.245 kA) | **PASS** (19.245 kA) | **Intervened & Corrected**: Gate intercepted missing superseding doc verification. Agent checked `GA500_Technical_Manual.pdf`, verified no conflict, and delivered certified output. |
+| **TASK-REAL-02** | Motor Feeder Multi-Factor Cable Derating | **FAIL** (17.696 A) | **FAIL** (17.696 A) | Autonomously extracted Method B2 factors; slight factor discrepancy yielded 17.696 A vs expected 17.06 A (`compliant: False` correctly identified). |
 | **TASK-REAL-03** | Carrier Frequency & Altitude Derating | **PASS** (13.63 A) | **PASS** (13.63 A) | Passed directly: Located GA500 Table 10.17 for 4018 ND 8 kHz rating ($14.5\text{ A}$) and Section 10.7 high-altitude curve (6% derating $\to 0.94$). Calculated $13.63\text{ A} \ge 13.2\text{ A}$ (`compliant: True`). |
-| **TASK-REAL-04** | Cross-Doc Cable Ampacity | **PASS** (20.71 A) | **PASS** (20.71 A) | Passed directly: Multi-doc correlation (GA500 4018 ND $17.5\text{ A}$ + IEC 60364 $34\text{ A} \times 0.87 \times 0.70 = 20.706\text{ A}$). |
-| **TASK-REAL-05** | Statutory Voltage Drop Limit | **FAIL** (5.06 %) | **FAIL** (5.06 %) | Autonomously deduced `compliant: False` (exceeds 5.0% limit); slight numerical variation (5.06% vs 5.33%) due to reactance assumption. |
-| **TASK-REAL-06** | Short-Circuit Thermal Stress | **FAIL** (82600.0 A²s) | **FAIL** (82600.0 A²s) | Autonomously deduced `compliant: False` ($k^2 S^2 < 90,000\text{ A}^2\text{s}$); slight numerical difference from intermediate rounding. |
-| **TASK-REAL-07** | Finless Drive Cold Plate | **FAIL** (Step limit) | **FAIL** (Step limit) | Exceeded max steps while searching specialized cold-plate mounting sections. |
-| **TASK-REAL-08** | High-Altitude Current Derating | **PASS** (15.84 A) | **PASS** (15.84 A) | Passed directly: Applied 12% high-altitude derating to 18.0 A HD base rating. |
-| **TASK-REAL-09** | Errata Parameter Default | **PASS** (0.0) | **PASS** (0.0) | Passed directly: Inspected June 2026 Errata (EZZ025058, p. 817) and retrieved default value for PROFINET parameter F7-44. |
+| **TASK-REAL-04** | Cross-Doc Cable Ampacity | **FAIL** (23.664 A) | **FAIL** (23.664 A) | Autonomously correlated GA500 ND rating ($17.5\text{ A}$) and cable factors; grouping factor interpretation led to 23.66 A vs 20.71 A. |
+| **TASK-REAL-05** | Statutory Voltage Drop Limit | **PASS** (5.25 %) | **PASS** (5.25 %) | Passed directly: Calculated $\Delta U = 5.25\%$, correctly determined non-compliance (`compliant: False`) exceeding 5.0% statutory threshold. |
+| **TASK-REAL-06** | Short-Circuit Thermal Stress | **FAIL** (82600.0 A²s) | **FAIL** (82600.0 A²s) | Autonomously deduced `compliant: False` ($k^2 S^2 < 90,000\text{ A}^2\text{s}$); intermediate curve rounding (82600 vs 82656.25 A²s exceeded 50.0 tol). |
+| **TASK-REAL-07** | Finless Drive Cold Plate | **FAIL** (Step limit) | **FAIL** (Step limit) | Exceeded max steps while searching specialized cold-plate mounting sections in 819-page manual. |
+| **TASK-REAL-08** | High-Altitude Current Derating | **PASS** (15.84 A) | **PASS** (15.84 A) | Passed directly: Applied 12% high-altitude derating to 18.0 A HD base rating ($18.0 \times 0.88 = 15.84\text{ A}$). |
+| **TASK-REAL-09** | Errata Parameter Default | **PASS** (0.0) | **PASS** (0.0) | **Intervened & Corrected**: Inspected June 2026 Errata (p. 817) and retrieved default 0.0 for PROFINET parameter F7-44. |
 | **TASK-REAL-10** | Enclosure Heat Loss & Airflow | **FAIL** (Step limit) | **FAIL** (Step limit) | Complex multi-drive calculation reached max loop turns before completing both drive heat summations and airflow sizing. |
 
 ---
@@ -331,7 +331,7 @@ USE_GATE=true
    pip install -r requirements.txt
    ```
 
-3. **Run offline unit tests and integrity suite (30 tests in <1s):**
+3. **Run offline unit tests and integrity suite (33 tests in ~1.5s):**
    ```bash
    pytest -v
    ```
@@ -346,38 +346,41 @@ USE_GATE=true
    - 0 hardcoded Gemini models or secrets in `src/`
    - Clean Git tracking (no `.env`, `.pyc`, or results tracked)
 
-5. **Run the evaluation suite (governed by 22 RPM rate limiter):**
+5. **Run the evaluation suite (governed by RATE_LIMIT_RPM limiter):**
    - **Synthetic 12-task multi-revision benchmark:**
      ```bash
      python evaluate.py
      ```
-   - **Real-world industrial manual benchmark (100+ to 500+ pages):**
+   - **Real-world industrial manual benchmark (100+ to 800+ pages):**
      ```bash
      python evaluate.py --docs-dir data/real_docs --cases data/real_eval_cases.json
      ```
 
-6. **Programmatic Usage:**
-   ```python
-   from src.agent import SpecAuditorAgent
+---
 
-   # Initialize agent (loads settings from .env)
-   agent = SpecAuditorAgent(use_gate=True)
+### 3. Programmatic Usage
 
-   question = (
-       "Drive VFD-3 (X200-220, rated In = 45.0 A) operates at 44 C ambient "
-       "and 1600 m altitude with carrier frequency f_sw = 8.0 kHz. "
-       "Calculate the maximum continuous output current in Amperes applying the latest revision."
-   )
+```python
+from src.agent import SpecAuditorAgent
 
-   result = agent.audit(question)
-   print("Value:", result["result"]["value"], result["result"]["unit"])
-   print("Source Document:", result["result"]["source_doc"], "Page:", result["result"]["page_number"])
-   print("Gate Status:", result["gate_status"])
-   ```
+# Initialize agent (loads settings from .env)
+agent = SpecAuditorAgent(use_gate=True)
+
+question = (
+    "Drive VFD-3 (X200-220, rated In = 45.0 A) operates at 44 C ambient "
+    "and 1600 m altitude with carrier frequency f_sw = 8.0 kHz. "
+    "Calculate the maximum continuous output current in Amperes applying the latest revision."
+)
+
+result = agent.audit(question)
+print("Value:", result["result"]["value"], result["result"]["unit"])
+print("Source Document:", result["result"]["source_doc"], "Page:", result["result"]["page_number"])
+print("Gate Status:", result["gate_status"])
+```
 
 ---
 
-### 3. Docker Setup
+### 4. Docker Setup
 
 A lightweight, non-root `python:3.12-slim` container is provided.
 
@@ -415,7 +418,7 @@ auditor-agent/
 ├── generate_dataset.py               # Dataset generator producing 7 PDFs, BOM CSV, and cases
 ├── data/
 │   ├── eval_cases.json               # 12 synthetic multi-revision benchmark evaluation tasks
-│   ├── real_eval_cases.json          # 6 real-world industrial tasks (GA500 & IEC 60364 Guide)
+│   ├── real_eval_cases.json          # 10 real-world industrial tasks (GA500 & IEC 60364 Guide)
 │   ├── docs/                         # Technical documentation repository (synthetic)
 │   │   ├── 01_VFD_Series_X200_Datasheet_Rev1.pdf
 │   │   ├── 02_VFD_Series_X200_Errata_Rev2.pdf     [SUPERSEDING REVISION]
@@ -425,12 +428,14 @@ auditor-agent/
 │   │   ├── 05_Enclosure_Thermal_Standard_IEC60890.pdf
 │   │   └── 06_Substation_Grid_Spec_Line3.pdf
 │   └── real_docs/                    # Real-world industrial documentation
-│       ├── ga500.pdf                 # Yaskawa GA500 Supplemental Technical Manual (10 pages)
-│       └── Electrical Installation Guide 2018.pdf  # Schneider IEC 60364 Guide (588 pages)
+│       ├── 2FFC24BOM.pdf             # Yaskawa GA500 Technical Manual Rev B (771 pages)
+│       ├── Electrical Installation Guide 2018.pdf  # Schneider IEC 60364 Guide (588 pages)
+│       ├── GA500_Technical_Manual.pdf              # Yaskawa GA500 Technical Manual Rev C [SUPERSEDING REVISION] (819 pages)
+│       └── ga500.pdf                 # Yaskawa GA500 Supplemental Technical Manual [SUPERSEDING REVISION] (10 pages)
 ├── src/
 │   ├── __init__.py                   # Package exports
 │   ├── agent.py                      # SpecAuditorAgent implementation & while loop
-│   ├── rate_limiter.py               # Thread-safe 22 RPM rate limiter with burst & 429 protection
+│   ├── rate_limiter.py               # Thread-safe configurable rate limiter with burst & 429 protection
 │   ├── tools.py                      # list_documents, search_pdf (with relevance scoring), read_csv, python_calculator
 │   └── validator.py                  # Pydantic AuditResponse & validate_audit code-gate
 └── tests/
