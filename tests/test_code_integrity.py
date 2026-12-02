@@ -7,7 +7,7 @@ Verifies:
 4. Git security: .env, .pyc, and eval_results.json are strictly excluded from git tracking.
 5. Secret sanitization: Exceptions and outputs mask sensitive API keys.
 6. Sandbox security: python_calculator strictly blocks OS, filesystem, and environment access.
-7. Rate limiter functionality: 22 RPM timing enforcement and offline bypass.
+7. Rate limiter functionality: configurable RPM timing enforcement and offline bypass.
 """
 
 from __future__ import annotations
@@ -28,7 +28,9 @@ from src.tools import python_calculator
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SRC_DIR = REPO_ROOT / "src"
 DOCS_DIR = REPO_ROOT / "data" / "docs"
+REAL_DOCS_DIR = REPO_ROOT / "data" / "real_docs"
 EVAL_CASES_PATH = REPO_ROOT / "data" / "eval_cases.json"
+REAL_EVAL_CASES_PATH = REPO_ROOT / "data" / "real_eval_cases.json"
 
 
 def _get_src_py_contents() -> dict[str, str]:
@@ -45,11 +47,15 @@ class TestDatasetHardcodingAndLeakage:
     """Verifies that src/ remains 100% dataset-agnostic and free from hardcoded data."""
 
     def test_zero_docs_filenames_in_src(self) -> None:
-        """Dynamically scans data/docs/ and asserts no document filename appears anywhere in src/."""
+        """Dynamically scans data/docs/ and data/real_docs/ and asserts no filename appears in src/."""
         if not DOCS_DIR.is_dir():
             pytest.skip(f"Docs directory not found at {DOCS_DIR}")
 
-        doc_files = [p.name for p in DOCS_DIR.iterdir() if p.is_file()]
+        doc_dirs = [DOCS_DIR]
+        if REAL_DOCS_DIR.is_dir():
+            doc_dirs.append(REAL_DOCS_DIR)
+
+        doc_files = [p.name for d in doc_dirs for p in d.iterdir() if p.is_file()]
         assert len(doc_files) > 0, "No documents found in data/docs/ to test against"
 
         src_files = _get_src_py_contents()
@@ -64,22 +70,44 @@ class TestDatasetHardcodingAndLeakage:
         assert not violations, f"Dataset hardcoding detected in src/:\n" + "\n".join(violations)
 
     def test_zero_eval_cases_leakage_in_src(self) -> None:
-        """Asserts that product IDs, test cases, and trap notes from eval_cases.json do not leak into src/."""
+        """Asserts that product IDs, test cases, and trap notes from eval benchmarks do not leak into src/."""
         if not EVAL_CASES_PATH.is_file():
             pytest.skip("eval_cases.json not found")
 
         with EVAL_CASES_PATH.open("r", encoding="utf-8") as f:
-            cases = json.load(f)
+            json.load(f)
+        if REAL_EVAL_CASES_PATH.is_file():
+            with REAL_EVAL_CASES_PATH.open("r", encoding="utf-8") as f:
+                json.load(f)
 
         src_files = _get_src_py_contents()
 
-        # Check that src/ never imports or reads eval_cases.json or eval_results.json
+        # Check that src/ never imports or reads eval_cases/results files
+        forbidden_refs = (
+            "eval_cases.json",
+            "eval_results.json",
+            "real_eval_cases.json",
+            "real_eval_results.json",
+        )
         for src_name, content in src_files.items():
-            assert "eval_cases.json" not in content, f"src/{src_name} references eval_cases.json"
-            assert "eval_results.json" not in content, f"src/{src_name} references eval_results.json"
+            for ref in forbidden_refs:
+                assert ref not in content, f"src/{src_name} references {ref}"
 
         # Check unique product IDs from evaluation cases
-        product_ids = {"X200-150", "X200-220", "X200-075", "CB-1", "CBL-1", "MCCB-32A", "Cu-4x10mm2"}
+        product_ids = {
+            "X200-150",
+            "X200-220",
+            "X200-075",
+            "CB-1",
+            "CBL-1",
+            "MCCB-32A",
+            "Cu-4x10mm2",
+            "CIPR-GA50C4012",
+            "CIPR-GA50C4018",
+            "CIPR-GA50C4023",
+            "CIPR-GA50C4031",
+            "SIEPC71061753C",
+        }
         leakages = []
         for pid in product_ids:
             for src_name, content in src_files.items():
@@ -129,6 +157,8 @@ class TestSecretSanitizationAndGitSecurity:
             re.compile(r".*\.pyc$"),
             re.compile(r".*__pycache__.*"),
             re.compile(r"^eval_results\.json$"),
+            re.compile(r"^real_eval_results\.json$"),
+            re.compile(r"^\.vscode/"),
         ]
 
         leaked_files = []
@@ -205,3 +235,23 @@ class TestRateLimiter:
         limiter.acquire()
         elapsed = time.perf_counter() - start
         assert elapsed >= 0.14, f"Expected backoff cooldown >= 0.14s, got {elapsed:.3f}s"
+
+    def test_rate_limiter_reset(self) -> None:
+        """Verifies reset clears cooldown, last call timestamp, and sliding window history."""
+        limiter = RateLimiter(rpm=60.0, safety_buffer_seconds=0.0)
+        limiter.acquire()
+        limiter.record_rate_limit(backoff_seconds=5.0)
+        assert limiter._last_call_time > 0.0
+        assert limiter._cooldown_until > 0.0
+        assert len(limiter._call_timestamps) == 1
+
+        limiter.reset()
+        assert limiter._last_call_time == 0.0
+        assert limiter._cooldown_until == 0.0
+        assert limiter._call_timestamps == []
+
+        start = time.perf_counter()
+        waited = limiter.acquire()
+        elapsed = time.perf_counter() - start
+        assert waited == 0.0
+        assert elapsed < 0.05

@@ -1,0 +1,15 @@
+.git/
+.gitignore
+.venv/
+.env
+.env.*
+!.env.example
+.vscode/
+.pytest_cache/
+**/__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*_eval_results.json
+eval_results.json
+real_eval_results.json

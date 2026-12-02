@@ -7,14 +7,15 @@ audit tasks contain numerical values, and page citations match actual files on d
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 import re
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple, Union
 import warnings
 
 try:
-    from pydantic import BaseModel, Field
+    from pydantic import BaseModel
 except (ImportError, Exception):  # pragma: no cover
     # Pure Python fallback for environments without compiled pydantic_core (e.g. sandboxes)
     class BaseModel:  # type: ignore
@@ -55,6 +56,9 @@ class AuditResponse(BaseModel):
     source_doc: str = ""
     page_number: int = 0
     reasoning: str = ""
+
+
+logger = logging.getLogger(__name__)
 
 
 SUPERSEDING_PATTERN = re.compile(
@@ -121,8 +125,8 @@ def _is_superseding_file(filepath: Path) -> bool:
                 for k in ("title", "subject", "author"):
                     if meta.get(k):
                         meta_parts.append(str(meta[k]))
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Failed to read PDF metadata for '%s': %s", filepath.name, exc)
     content_to_scan = f"{filepath.name} {' '.join(meta_parts)} {' '.join(preview_lines)}"
     return bool(SUPERSEDING_PATTERN.search(content_to_scan))
 
@@ -153,8 +157,8 @@ def _extract_document_tokens(target: Union[Path, str]) -> Set[str]:
                 subject = meta.get("subject")
                 if subject:
                     tokens.update(_extract_meaningful_tokens(subject))
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Failed to extract PDF metadata tokens for '%s': %s", target_path.name, exc)
     return tokens
 
 
@@ -256,33 +260,12 @@ def validate_audit(
                 "You must execute all arithmetic operations and formula calculations via 'python_calculator'.",
             )
 
-        # Check whether any successful call's output contains the calculated number (with tolerance)
-        # OR returned a non-empty result without error.
-        has_valid_output = False
-        for call in successful_calc_calls:
-            out_str = str(call.get("output", "")).strip()
-            if not out_str or any(out_str.startswith(err_pfx) for err_pfx in ("Error:", "Syntax Error:", "Runtime Error:")):
-                continue
-
-            if response.value is not None:
-                found_numbers = re.findall(r"[-+]?(?:\d*\.\d+|\d+)", out_str)
-                for num_str in found_numbers:
-                    try:
-                        val_f = float(num_str)
-                        if abs(val_f - float(response.value)) <= max(0.05, 0.02 * abs(float(response.value))):
-                            has_valid_output = True
-                            break
-                    except ValueError:
-                        pass
-                if has_valid_output:
-                    break
-                if not any(out_str.startswith(err_pfx) for err_pfx in ("Error", "Syntax Error", "Runtime Error")):
-                    has_valid_output = True
-                    break
-            else:
-                if not any(out_str.startswith(err_pfx) for err_pfx in ("Error", "Syntax Error", "Runtime Error")):
-                    has_valid_output = True
-                    break
+        # Check whether at least one successful call returned non-empty, non-error output
+        error_prefixes = ("Error", "Syntax Error", "Runtime Error")
+        has_valid_output = any(
+            out_str and not out_str.startswith(error_prefixes)
+            for out_str in (str(call.get("output", "")).strip() for call in successful_calc_calls)
+        )
 
         if not has_valid_output:
             return (
@@ -388,7 +371,7 @@ def validate_audit(
                         f"'page_number' ({response.page_number}) exceeds total page count ({total_pages}) "
                         f"of cited document '{resolved_file.name}'.",
                     )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Failed to verify PDF page count for '%s': %s", resolved_file.name, exc)
 
     return (True, "")

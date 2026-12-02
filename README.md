@@ -51,13 +51,14 @@ The agent executes an explicit multi-turn while loop (configurable via `MAX_STEP
    | Tool Execution:    |                                      |  AuditResponse     |
    | - list_documents   |                                      +--------------------+
    | - search_pdf       |                                                |
-   | - read_csv         |                                                v
+   | - read_csv         |                                                |
+   | - read_excel_bom   |                                                v
    | - python_calculator|                                      +--------------------+
    +--------------------+                                      |   Code-Gate        |
              |                                                 |   Validator:       |
              v                                                 |   validate_audit() |
    Logged to `called_tools`                                    +--------------------+
-             |                                                 +--------------------+
+             |                                                           |
              +-----------------------+                                   |
                                      |                         Pass / Fail Decision
                                      |                       +-----------+-----------+
@@ -331,7 +332,7 @@ USE_GATE=true
    pip install -r requirements.txt
    ```
 
-3. **Run offline unit tests and integrity suite (33 tests in ~1.5s):**
+3. **Run offline unit tests and integrity suite (34 tests in ~1.5s):**
    ```bash
    pytest -v
    ```
@@ -405,17 +406,17 @@ A lightweight, non-root `python:3.12-slim` container is provided.
 
 ```
 auditor-agent/
+├── .dockerignore                     # Docker build context exclusion rules
 ├── .env.example                      # Complete configuration template with documentation
 ├── .gitignore                        # Git exclusion rules (.venv, .env, __pycache__)
-├── Dockerfile                        # Lightweight python:3.12-slim container specification
+├── Dockerfile                        # Lightweight non-root python:3.12-slim container specification
 ├── GEMINI.md                         # Core architecture guidelines & rules
 ├── pytest.ini                        # Pytest configuration (pythonpath = .)
 ├── README.md                         # Project documentation and ablation study
 ├── requirements.txt                  # Production and test dependencies
 ├── check_integrity.py                # Standalone zero-hardcoding & anti-leakage verification CLI
-├── evaluate.py                       # Automated benchmark runner with --docs-dir and --cases CLI flags
-├── eval_results.json                 # Comprehensive benchmark results and task telemetry
-├── generate_dataset.py               # Dataset generator producing 7 PDFs, BOM CSV, and cases
+├── evaluate.py                       # Automated benchmark runner (outputs gitignored eval_results.json)
+├── generate_dataset.py               # Dataset generator producing 6 PDFs, 1 BOM CSV, and 14 cases
 ├── data/
 │   ├── eval_cases.json               # 12 synthetic multi-revision benchmark evaluation tasks
 │   ├── real_eval_cases.json          # 10 real-world industrial tasks (GA500 & IEC 60364 Guide)
@@ -436,7 +437,7 @@ auditor-agent/
 │   ├── __init__.py                   # Package exports
 │   ├── agent.py                      # SpecAuditorAgent implementation & while loop
 │   ├── rate_limiter.py               # Thread-safe configurable rate limiter with burst & 429 protection
-│   ├── tools.py                      # list_documents, search_pdf (with relevance scoring), read_csv, python_calculator
+│   ├── tools.py                      # list_documents, search_pdf (with relevance scoring), read_csv, read_excel_bom, python_calculator
 │   └── validator.py                  # Pydantic AuditResponse & validate_audit code-gate
 └── tests/
     ├── test_agent.py                 # Mock genai.Client offline self-correction tests

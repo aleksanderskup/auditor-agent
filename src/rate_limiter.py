@@ -1,7 +1,7 @@
 """Thread-safe rate limiter for controlling Gemini API call frequency.
 
-Guarantees strict compliance with RPM (Requests Per Minute) limits (e.g. 22 RPM for
-gemini-3.5-flash-lite free/tier allocations) by spacing out consecutive API requests
+Guarantees strict compliance with configurable RPM (Requests Per Minute) limits (e.g. 15.0 RPM
+for Gemini API Free Tier allocations) by spacing out consecutive API requests
 and dynamically backing off on rate-limit (429) events.
 """
 
@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from typing import List, Optional
+from typing import List
 
 logger = logging.getLogger(__name__)
 
@@ -28,14 +28,14 @@ class RateLimiter:
 
     def __init__(
         self,
-        rpm: float = 22.0,
+        rpm: float = 15.0,
         safety_buffer_seconds: float = 0.05,
         enabled: bool = True,
     ) -> None:
         """Initializes the RateLimiter.
 
         Args:
-            rpm: Maximum allowed requests per minute (default: 22.0).
+            rpm: Maximum allowed requests per minute (default: 15.0).
                  If <= 0, rate limiting is disabled.
             safety_buffer_seconds: Extra margin added to interval to prevent edge-condition spikes.
             enabled: Master switch. If False, acquire() returns immediately.

@@ -1,6 +1,6 @@
 """Evaluation script for Industrial Spec & BOM Auditor.
 
-Runs SpecAuditorAgent across all 10 evaluation cases from data/eval_cases.json
+Runs SpecAuditorAgent across all evaluation cases (default: 12 cases from data/eval_cases.json)
 both with and without code-gated validation (use_gate=False vs use_gate=True).
 Compares accuracy, self-correction impact, execution time, and token consumption.
 """

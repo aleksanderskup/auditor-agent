@@ -7,17 +7,20 @@ and incorporates code-gated validation with automatic self-correction.
 from __future__ import annotations
 
 import json
+import logging
 import os
 from pathlib import Path
 import re
 import time
 from typing import Any, Callable, Dict, List, Optional
 
+logger = logging.getLogger(__name__)
+
 try:
     from dotenv import load_dotenv
     load_dotenv()
-except Exception:
-    pass
+except Exception as exc:
+    logger.debug("Skipping python-dotenv initialization: %s", exc)
 
 try:
     from google import genai
@@ -113,8 +116,8 @@ def _load_env_config() -> Dict[str, Any]:
                     if stripped and not stripped.startswith("#") and "=" in stripped:
                         k, v = stripped.split("=", 1)
                         env_vars[k.strip()] = v.strip().strip("'\"")
-        except Exception:
-            pass
+        except OSError as exc:
+            logger.warning("Failed to read .env file '%s': %s", env_path, exc)
 
     api_key = os.getenv("GEMINI_API_KEY", env_vars.get("GEMINI_API_KEY", "")).strip()
     if api_key:
@@ -144,19 +147,19 @@ def _load_env_config() -> Dict[str, Any]:
     except ValueError:
         max_steps = 12
 
-    # Rate Limiter (default: 22.0 RPM for Gemini 3.5 Flash Lite)
-    rate_limit_rpm_raw = os.getenv("RATE_LIMIT_RPM", env_vars.get("RATE_LIMIT_RPM", "22.0")).strip()
+    # Rate Limiter (default: 15.0 RPM for Gemini API Free Tier)
+    rate_limit_rpm_raw = os.getenv("RATE_LIMIT_RPM", env_vars.get("RATE_LIMIT_RPM", "15.0")).strip()
     try:
         rate_limit_rpm = float(rate_limit_rpm_raw)
     except ValueError:
-        rate_limit_rpm = 22.0
+        rate_limit_rpm = 15.0
 
     # API Request Timeout in seconds (prevents hanging indefinitely on stalled connections)
-    timeout_raw = os.getenv("API_TIMEOUT_SECONDS", env_vars.get("API_TIMEOUT_SECONDS", "45.0")).strip()
+    timeout_raw = os.getenv("API_TIMEOUT_SECONDS", env_vars.get("API_TIMEOUT_SECONDS", "60.0")).strip()
     try:
         api_timeout_seconds = float(timeout_raw)
     except ValueError:
-        api_timeout_seconds = 45.0
+        api_timeout_seconds = 60.0
 
     # Max gate self-correction retries (default: 2)
     max_gate_retries_raw = os.getenv("MAX_GATE_RETRIES", env_vars.get("MAX_GATE_RETRIES", "2")).strip()
@@ -173,11 +176,11 @@ def _load_env_config() -> Dict[str, Any]:
     docs_dir = os.getenv("DOCS_DIR", env_vars.get("DOCS_DIR", "data/docs")).strip()
 
     # API Retry configuration
-    retry_attempts_raw = os.getenv("API_RETRY_ATTEMPTS", env_vars.get("API_RETRY_ATTEMPTS", "3")).strip()
+    retry_attempts_raw = os.getenv("API_RETRY_ATTEMPTS", env_vars.get("API_RETRY_ATTEMPTS", "4")).strip()
     try:
         api_retry_attempts = int(retry_attempts_raw)
     except ValueError:
-        api_retry_attempts = 3
+        api_retry_attempts = 4
 
     retry_base_delay_raw = os.getenv("API_RETRY_BASE_DELAY", env_vars.get("API_RETRY_BASE_DELAY", "5.0")).strip()
     try:
@@ -185,7 +188,7 @@ def _load_env_config() -> Dict[str, Any]:
     except ValueError:
         api_retry_base_delay = 5.0
 
-    # Build exponential backoff tuple: e.g. base=5, attempts=3 -> (5.0, 10.0, 20.0)
+    # Build exponential backoff tuple: e.g. base=5, attempts=4 -> (5.0, 10.0, 20.0, 40.0)
     retry_delays = tuple(api_retry_base_delay * (2 ** i) for i in range(api_retry_attempts))
 
     return {
@@ -363,7 +366,7 @@ class SpecAuditorAgent:
 
             for attempt in range(attempts + 1):
                 try:
-                    # Enforce 22 RPM rate limiting before every Gemini API call
+                    # Enforce configured RPM rate limiting before every Gemini API call
                     self.rate_limiter.acquire()
                     response = self.client.models.generate_content(
                         model=model,

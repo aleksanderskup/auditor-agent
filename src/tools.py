@@ -9,15 +9,17 @@ import ast
 import contextlib
 import csv
 import io
+import logging
 import math
 import os
 from pathlib import Path
 import re
-import sys
-from typing import Dict, Final, List, Optional, Tuple
+from typing import Any, Dict, Final, List, Optional, Tuple
 import warnings
 import xml.etree.ElementTree as ET
 import zipfile
+
+logger = logging.getLogger(__name__)
 
 # Suppress PyMuPDF deprecation warning if fitz is imported
 with warnings.catch_warnings():
@@ -226,8 +228,8 @@ def _extract_page_content(page: Any) -> str:
                         table_md_blocks.append(f"\n[Structured Table {t_idx}]:\n" + "\n".join([hdr, sep] + rows))
             if table_md_blocks:
                 return text_content + "\n" + "\n".join(table_md_blocks)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Structured table extraction failed on page: %s", exc)
 
     return text_content
 
@@ -286,7 +288,7 @@ def search_pdf(filename: str, query: str, max_pages: int = 5) -> str:
             if not sig_tokens:
                 sig_tokens = tokens if tokens else ([lower_phrase] if lower_phrase else [])
 
-            scored_pages: List[tuple[int, int, str]] = []  # (score, page_number, text)
+            scored_pages: List[Tuple[int, int, int]] = []  # (score, page_number, page_index)
 
             for page_index, page in enumerate(doc):
                 page_number = page_index + 1
@@ -514,8 +516,13 @@ def read_excel_bom(filename: str, sheet_name: Optional[str] = None) -> str:
                             if t_type == "s" and val:
                                 try:
                                     val = shared_strings[int(val)]
-                                except (ValueError, IndexError):
-                                    pass
+                                except (ValueError, IndexError) as exc:
+                                    logger.warning(
+                                        "Invalid shared string index %r in '%s': %s",
+                                        val,
+                                        filename,
+                                        exc,
+                                    )
                             elif t_type == "b":
                                 val = "TRUE" if val == "1" else "FALSE"
                             elif t_type == "inlineStr":

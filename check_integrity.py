@@ -20,7 +20,9 @@ import sys
 REPO_ROOT = Path(__file__).resolve().parent
 SRC_DIR = REPO_ROOT / "src"
 DOCS_DIR = REPO_ROOT / "data" / "docs"
+REAL_DOCS_DIR = REPO_ROOT / "data" / "real_docs"
 EVAL_CASES_PATH = REPO_ROOT / "data" / "eval_cases.json"
+REAL_EVAL_CASES_PATH = REPO_ROOT / "data" / "real_eval_cases.json"
 
 
 def check_docs_hardcoding() -> list[str]:
@@ -28,7 +30,16 @@ def check_docs_hardcoding() -> list[str]:
     if not DOCS_DIR.is_dir():
         return [f"Error: {DOCS_DIR} not found"]
 
-    doc_files = [p.name for p in DOCS_DIR.iterdir() if p.is_file()]
+    doc_dirs = [DOCS_DIR]
+    if REAL_DOCS_DIR.is_dir():
+        doc_dirs.append(REAL_DOCS_DIR)
+
+    doc_files = [
+        p.name
+        for d in doc_dirs
+        for p in d.iterdir()
+        if p.is_file()
+    ]
     for py_file in SRC_DIR.rglob("*.py"):
         if "__pycache__" in str(py_file):
             continue
@@ -41,15 +52,33 @@ def check_docs_hardcoding() -> list[str]:
 
 def check_eval_leakage() -> list[str]:
     violations = []
-    product_ids = {"X200-150", "X200-220", "X200-075", "CB-1", "CBL-1", "MCCB-32A", "Cu-4x10mm2"}
+    product_ids = {
+        "X200-150",
+        "X200-220",
+        "X200-075",
+        "CB-1",
+        "CBL-1",
+        "MCCB-32A",
+        "Cu-4x10mm2",
+        "CIPR-GA50C4012",
+        "CIPR-GA50C4018",
+        "CIPR-GA50C4023",
+        "CIPR-GA50C4031",
+        "SIEPC71061753C",
+    }
+    forbidden_refs = (
+        "eval_cases.json",
+        "eval_results.json",
+        "real_eval_cases.json",
+        "real_eval_results.json",
+    )
     for py_file in SRC_DIR.rglob("*.py"):
         if "__pycache__" in str(py_file):
             continue
         content = py_file.read_text(encoding="utf-8")
-        if "eval_cases.json" in content:
-            violations.append(f"'eval_cases.json' referenced in {py_file.relative_to(REPO_ROOT)}")
-        if "eval_results.json" in content:
-            violations.append(f"'eval_results.json' referenced in {py_file.relative_to(REPO_ROOT)}")
+        for ref in forbidden_refs:
+            if ref in content:
+                violations.append(f"'{ref}' referenced in {py_file.relative_to(REPO_ROOT)}")
         for pid in product_ids:
             if pid in content:
                 violations.append(f"Product ID '{pid}' found in {py_file.relative_to(REPO_ROOT)}")
@@ -82,7 +111,14 @@ def check_git_tracking() -> list[str]:
     if res.returncode != 0:
         return [f"Git error: {res.stderr}"]
 
-    forbidden = [re.compile(r"^\.env$"), re.compile(r".*\.pyc$"), re.compile(r".*__pycache__.*"), re.compile(r"^eval_results\.json$")]
+    forbidden = [
+        re.compile(r"^\.env$"),
+        re.compile(r".*\.pyc$"),
+        re.compile(r".*__pycache__.*"),
+        re.compile(r"^eval_results\.json$"),
+        re.compile(r"^real_eval_results\.json$"),
+        re.compile(r"^\.vscode/"),
+    ]
     for line in res.stdout.splitlines():
         for pat in forbidden:
             if pat.search(line):
