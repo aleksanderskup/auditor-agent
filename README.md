@@ -228,14 +228,14 @@ sequenceDiagram
 
     Note over Agent: Step 2: Query standard for transformer short-circuit rules
     Agent->>Tools: search_pdf('Electrical Installation Guide 2018.pdf', 'transformer short-circuit')
-    Tools-->>Agent: Section 4.1, Fig. G33 (p. 249): 800 kVA oil transformer -> Usc = 6.0%<br/>Formula: In = S / (sqrt(3) * Un), Isc = In * (100 / Usc)
+    Tools-->>Agent: Section 4.1, Fig. G33 (p. 249): 800 kVA oil transformer: Usc = 6.0%<br/>Formula: In = S / (sqrt(3) * Un), Isc = In * (100 / Usc)
 
     Note over Agent: Step 3: Zero Mental Math - Execute in sandbox
-    Agent->>Calc: python_calculator("import math; In = 800000 / (math.sqrt(3) * 400)...")
+    Agent->>Calc: python_calculator("import math<br/>In = 800000 / (math.sqrt(3) * 400)...")
     Calc-->>Agent: SafetyRestriction: 'import' forbidden! math is pre-imported.
 
     Note over Agent: Step 4: Self-correct calculation code
-    Agent->>Calc: python_calculator("In_A = 800000 / (math.sqrt(3) * 400); Isc_kA = In_A * (100 / 6) / 1000")
+    Agent->>Calc: python_calculator("In_A = 800000 / (math.sqrt(3) * 400)<br/>Isc_kA = In_A * (100 / 6) / 1000")
     Calc-->>Agent: In_A = 1154.70 A | Isc_kA = 19.245 kA
 
     Note over Agent: Step 5: Check breaker breaking capacity
